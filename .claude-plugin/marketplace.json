@@ -43,7 +43,7 @@
       "source": {
         "source": "github",
         "repo": "gamedev-skills/awesome-gamedev-agent-skills",
-        "sha": "c6ca6c41c839b68319ffc08430b99ab768debc32"
+        "sha": "93d39af1870675611f2542b4aa417cd42b2314a0"
       },
       "strict": false,
       "skills": [
@@ -154,7 +154,7 @@
       "source": {
         "source": "github",
         "repo": "Meowa-AI/meowa-skills",
-        "sha": "dc58a13fe75e067fe947ce437b32a419f466e1c6"
+        "sha": "173b62003a6838eaa1e2fce4812b9304b383aa43"
       },
       "strict": false,
       "skills": [
