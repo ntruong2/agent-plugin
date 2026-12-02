@@ -4,15 +4,15 @@
     "name": "ntruong2"
   },
   "metadata": {
-    "description": "Agent Plugin setup hook, PixelLab, Playwright MCP and Context7 MCP plugins, plus Agent Sprite Forge, awesome-gamedev-agent-skills, Playwright, Vite and Meowa skills"
+    "description": "Agent Plugin setup hook, PixelLab, Playwright MCP and Context7 MCP plugins, plus Agent Sprite Forge, awesome-gamedev-agent-skills, Playwright, Vite, Meowa, img2threejs and SpriteCast skills"
   },
   "plugins": [
     {
       "name": "agent-plugin",
       "displayName": "Agent Plugin",
       "source": "./plugins/agent-plugin",
-      "description": "Setup hook (tools for the skills in cloud sessions), the paid-call policy, and the img2threejs and SpriteCast skills (copied from upstream, synced daily)",
-      "version": "0.8.0"
+      "description": "Setup hook (tools for the skills in cloud sessions) and the paid-call policy",
+      "version": "0.8.1"
     },
     {
       "name": "pixellab",
@@ -168,6 +168,20 @@
         "./skills/game-assets"
       ],
       "description": "Meowa game-assets skill: game design docs, pixel/HD sprites, UI, tilesets, maps, animation, video, sound, music and TTS through the paid Meowa API (upstream Meowa-AI/meowa-skills, MIT)"
+    },
+    {
+      "name": "img2threejs",
+      "displayName": "img2threejs",
+      "source": "./plugins/img2threejs",
+      "version": "0.1.0",
+      "description": "img2threejs skill: reference image to procedural Three.js model (img2threejs/img2threejs, Apache-2.0), copied into this repo and synced daily"
+    },
+    {
+      "name": "spritecast",
+      "displayName": "SpriteCast",
+      "source": "./plugins/spritecast",
+      "version": "0.1.0",
+      "description": "SpriteCast skill: game sprites at true size and camera angle from a 3D guide (Sunghwan0112/spritecast, MIT), copied into this repo and synced daily"
     }
   ]
 }

@@ -1,10 +1,10 @@
 # Agent Plugin
 
-Marketplace Claude Code `agent-plugin` gồm 9 plugin:
+Marketplace Claude Code `agent-plugin` gồm 11 plugin:
 
 | Plugin | Nội dung | Nguồn |
 |---|---|---|
-| **Agent Plugin** (`agent-plugin`) | Hook tự cài công cụ (Python, Chromium, dependency repo), nhắc "hỏi trước khi gọi API trả phí", skill `img2threejs` (dựng lại vật thể hoặc nhân vật từ một ảnh thành model Three.js bằng code) và skill `spritecast` (sprite game đúng tỉ lệ và góc camera từ khung 3D: đồ vật isometric, nhân vật đi 8 hướng, pixel art) | repo này; skill chép từ [img2threejs/img2threejs](https://github.com/img2threejs/img2threejs) và [Sunghwan0112/spritecast](https://github.com/Sunghwan0112/spritecast), GitHub Action đồng bộ hằng ngày |
+| **Agent Plugin** (`agent-plugin`) | Hook tự cài công cụ (Python, Chromium, dependency repo), nhắc "hỏi trước khi gọi API trả phí" | repo này |
 | **PixelLab** (`pixellab`) | MCP `pixellab`: nhân vật, animation, tileset, map pixel art bằng AI (cần `PIXELLAB_API_KEY`) | repo này |
 | **Playwright MCP** (`playwright-mcp`) | MCP `playwright`: duyệt và kiểm thử trang web bằng Chromium headless | repo này |
 | **Context7** (`context7`) | MCP `context7`: tài liệu thư viện mới nhất theo đúng phiên bản (`resolve-library-id`, `query-docs`) | repo này, server của [Upstash](https://github.com/upstash/context7) |
@@ -13,6 +13,8 @@ Marketplace Claude Code `agent-plugin` gồm 9 plugin:
 | **Playwright** (`playwright`) | 3 skill của Playwright: `playwright-cli`, `playwright-component-testing`, `playwright-trace` | [microsoft/playwright](https://github.com/microsoft/playwright), nhánh mặc định |
 | **Vite** (`vite`) | Skill `vite`, `vitest`, `pnpm` | chép từ [antfu/skills](https://github.com/antfu/skills) vào `plugins/vite`, GitHub Action đồng bộ hằng ngày |
 | **Meowa** (`meowa`) | Skill `game-assets`: tài liệu thiết kế game, sprite pixel/HD, UI, tileset, map, animation, video, âm thanh, nhạc, lồng tiếng qua API Meowa (trả phí theo credit) | [Meowa-AI/meowa-skills](https://github.com/Meowa-AI/meowa-skills), nhánh mặc định |
+| **img2threejs** (`img2threejs`) | Skill `img2threejs`: dựng lại vật thể hoặc nhân vật từ một ảnh thành model Three.js bằng code | chép từ [img2threejs/img2threejs](https://github.com/img2threejs/img2threejs) vào `plugins/img2threejs`, GitHub Action đồng bộ hằng ngày |
+| **SpriteCast** (`spritecast`) | Skill `spritecast`: sprite game đúng tỉ lệ và góc camera từ khung 3D (đồ vật isometric, nhân vật đi 8 hướng, pixel art) | chép `skills/spritecast` từ [Sunghwan0112/spritecast](https://github.com/Sunghwan0112/spritecast) vào `plugins/spritecast`, GitHub Action đồng bộ hằng ngày |
 
 - Các plugin skill **tự cập nhật theo repo gốc** (không rà trước): GitHub Action
   `sync-upstreams.yml` chạy hằng ngày, ghim mỗi plugin nạp từ GitHub vào commit mới nhất có đổi phần
@@ -22,8 +24,8 @@ Marketplace Claude Code `agent-plugin` gồm 9 plugin:
   trên repo này) để workflow push bằng tài khoản chủ repo. Không có secret thì vẫn push bằng bot và
   cần bấm đồng bộ marketplace trên claude.ai. Danh sách skill của `gamedev` được chép trong
   `marketplace.json`: skill mới ở upstream chỉ hiện sau khi cập nhật danh sách này.
-- Skill `img2threejs` (trong Agent Plugin, gọi bằng `/agent-plugin:img2threejs`) chỉ dùng thư viện chuẩn Python ≥ 3.10 và Node ≥ 18, không gọi API trả phí. Mỗi lần bản gốc đổi, workflow nâng phiên bản patch của Agent Plugin.
-- Skill `spritecast` (trong Agent Plugin, gọi bằng `/agent-plugin:spritecast`) vẽ bằng OpenAI: key từ biến môi trường `OPENAI_API_KEY`, thêm `TRIPO_API_KEY` (hoặc `MESHY_API_KEY`) nếu dựng model 3D riêng cho nhân vật. Mỗi bước tốn tiền đều báo giá và chờ đồng ý. `SPRITECAST_DRAW=manual` để tự vẽ trong ứng dụng ChatGPT, không tốn phí API. Chỉ chép thư mục skill, không chép hook của họ (hook đó chỉ chuyển key từ cài đặt plugin sang biến môi trường).
+- Skill `img2threejs` (gọi bằng `/img2threejs:img2threejs`) chỉ dùng thư viện chuẩn Python ≥ 3.10 và Node ≥ 18, không gọi API trả phí. Mỗi lần bản gốc đổi, workflow nâng phiên bản patch của plugin.
+- Skill `spritecast` (gọi bằng `/spritecast:spritecast`) vẽ bằng OpenAI: key từ biến môi trường `OPENAI_API_KEY`, thêm `TRIPO_API_KEY` (hoặc `MESHY_API_KEY`) nếu dựng model 3D riêng cho nhân vật. Mỗi bước tốn tiền đều báo giá và chờ đồng ý. `SPRITECAST_DRAW=manual` để tự vẽ trong ứng dụng ChatGPT, không tốn phí API. Gói `playwright` mà nó cần được hook của Agent Plugin cài. Chỉ chép thư mục skill, không chép hook của họ (hook đó chỉ chuyển key từ cài đặt plugin sang biến môi trường).
 - Skill `game-assets` (Meowa) gọi `https://api.meowa.ai`, key từ biến môi trường `MEOWART_API_KEY`; cần Python `requests` và `Pillow`.
 - Plugin `pixellab`: MCP `https://api.pixellab.ai/mcp`, token từ biến môi trường `PIXELLAB_API_KEY`.
 - Plugin `context7`: MCP từ xa `https://mcp.context7.com/mcp` của Upstash, không cần key (có giới hạn lượt gọi).
@@ -62,7 +64,7 @@ Setup script của môi trường cloud vì vậy có thể để trống (`exit
 
 1. claude.ai → **Customize → Plugins → Add → Add marketplace** → `https://github.com/ntruong2/agent-plugin`
    (repo private: cần đã kết nối GitHub và Claude GitHub App có quyền vào repo này).
-2. Bật **Agent Plugin**, **PixelLab**, **Playwright MCP**, **Context7**, **Agent Sprite Forge**, **gamedev**, **Playwright**, **Vite**, **Meowa**; bật **Sync automatically** nếu có.
+2. Bật **Agent Plugin**, **PixelLab**, **Playwright MCP**, **Context7**, **Agent Sprite Forge**, **gamedev**, **Playwright**, **Vite**, **Meowa**, **img2threejs**, **SpriteCast**; bật **Sync automatically** nếu có.
 3. Thêm biến môi trường `PIXELLAB_API_KEY` (và `MEOWART_API_KEY` nếu dùng Meowa) vào môi trường cloud (menu môi trường → Edit).
 
 Trên máy cá nhân (CLI):
@@ -78,6 +80,8 @@ claude plugin install gamedev@agent-plugin
 claude plugin install playwright@agent-plugin
 claude plugin install vite@agent-plugin
 claude plugin install meowa@agent-plugin
+claude plugin install img2threejs@agent-plugin
+claude plugin install spritecast@agent-plugin
 ```
 
 Ghi chú: trên claude.ai bản web (chat/Cowork) hook và MCP `playwright` bị bỏ qua; chúng chạy trong

@@ -1,0 +1,9 @@
+{
+  "name": "spritecast",
+  "displayName": "SpriteCast",
+  "version": "0.1.0",
+  "description": "SpriteCast skill: game sprites at their real size and camera angle, drawn by OpenAI over a 3D guide - isometric props, 8-direction walks, pixel art (Sunghwan0112/spritecast, MIT), synced daily from upstream",
+  "author": { "name": "Sunghwan Baek", "url": "https://github.com/Sunghwan0112" },
+  "homepage": "https://github.com/Sunghwan0112/spritecast",
+  "license": "MIT"
+}
