@@ -11,8 +11,8 @@
       "name": "agent-plugin",
       "displayName": "Agent Plugin",
       "source": "./plugins/agent-plugin",
-      "description": "Setup hook (tools for the skills in cloud sessions) and the paid-call policy",
-      "version": "0.7.0"
+      "description": "Setup hook (tools for the skills in cloud sessions), the paid-call policy, and the img2threejs skill (copied from img2threejs/img2threejs, synced daily)",
+      "version": "0.8.0"
     },
     {
       "name": "pixellab",

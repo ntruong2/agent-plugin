@@ -4,7 +4,7 @@ Marketplace Claude Code `agent-plugin` gồm 9 plugin:
 
 | Plugin | Nội dung | Nguồn |
 |---|---|---|
-| **Agent Plugin** (`agent-plugin`) | Hook tự cài công cụ (Python, Chromium, dependency repo), nhắc "hỏi trước khi gọi API trả phí" | repo này |
+| **Agent Plugin** (`agent-plugin`) | Hook tự cài công cụ (Python, Chromium, dependency repo), nhắc "hỏi trước khi gọi API trả phí", và skill `img2threejs`: dựng lại vật thể hoặc nhân vật từ một ảnh thành model Three.js bằng code | repo này; skill chép từ [img2threejs/img2threejs](https://github.com/img2threejs/img2threejs), GitHub Action đồng bộ hằng ngày |
 | **PixelLab** (`pixellab`) | MCP `pixellab`: nhân vật, animation, tileset, map pixel art bằng AI (cần `PIXELLAB_API_KEY`) | repo này |
 | **Playwright MCP** (`playwright-mcp`) | MCP `playwright`: duyệt và kiểm thử trang web bằng Chromium headless | repo này |
 | **Context7** (`context7`) | MCP `context7`: tài liệu thư viện mới nhất theo đúng phiên bản (`resolve-library-id`, `query-docs`) | repo này, server của [Upstash](https://github.com/upstash/context7) |
@@ -22,6 +22,7 @@ Marketplace Claude Code `agent-plugin` gồm 9 plugin:
   trên repo này) để workflow push bằng tài khoản chủ repo. Không có secret thì vẫn push bằng bot và
   cần bấm đồng bộ marketplace trên claude.ai. Danh sách skill của `gamedev` được chép trong
   `marketplace.json`: skill mới ở upstream chỉ hiện sau khi cập nhật danh sách này.
+- Skill `img2threejs` (trong Agent Plugin, gọi bằng `/agent-plugin:img2threejs`) chỉ dùng thư viện chuẩn Python ≥ 3.10 và Node ≥ 18, không gọi API trả phí. Mỗi lần bản gốc đổi, workflow nâng phiên bản patch của Agent Plugin.
 - Skill `game-assets` (Meowa) gọi `https://api.meowa.ai`, key từ biến môi trường `MEOWART_API_KEY`; cần Python `requests` và `Pillow`.
 - Plugin `pixellab`: MCP `https://api.pixellab.ai/mcp`, token từ biến môi trường `PIXELLAB_API_KEY`.
 - Plugin `context7`: MCP từ xa `https://mcp.context7.com/mcp` của Upstash, không cần key (có giới hạn lượt gọi).

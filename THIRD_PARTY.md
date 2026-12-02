@@ -29,4 +29,11 @@ Upstash's own terms.
 The PixelLab MCP server (`plugins/pixellab/.mcp.json`) is a remote service at
 `https://api.pixellab.ai/mcp`, used under PixelLab's own terms.
 
+Copied into `plugins/agent-plugin/skills/img2threejs` and synced daily by
+`.github/workflows/sync-upstreams.yml` (upstream commit in `plugins/agent-plugin/licenses/img2threejs.UPSTREAM_COMMIT`):
+
+| Skill | Upstream | License |
+|---|---|---|
+| `img2threejs` (the whole repository except `.git` and `.github`) | [img2threejs/img2threejs](https://github.com/img2threejs/img2threejs) | Apache-2.0 (`plugins/agent-plugin/licenses/img2threejs.LICENSE`) |
+
 `SECURITY-REVIEW.md` records the review of the copies shipped in versions 0.1.0–0.3.2.

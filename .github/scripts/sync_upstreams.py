@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
 """Pin every GitHub-sourced plugin in .claude-plugin/marketplace.json to the newest upstream commit
-that touched its skills, and give the vendored Vite plugin a version derived from its upstream
-commit when its files changed. claude.ai re-reads the marketplace when marketplace.json changes,
-so a new pin or version is what carries an upstream update to it.
+that touched its skills, give the vendored Vite plugin a version derived from its upstream commit
+when its files changed, and bump the patch version of each plugin named with --bump (one that ships
+a vendored skill, such as agent-plugin with img2threejs) in marketplace.json and its plugin.json.
+A new pin or version changes marketplace.json, which is what carries an upstream update to claude.ai.
 
-Usage: sync_upstreams.py [--vite-changed]   (GITHUB_TOKEN is used for the GitHub API when set)
+Usage: sync_upstreams.py [--vite-changed] [--bump NAME ...]   (GITHUB_TOKEN is used for the GitHub API when set)
 """
 import json
 import os
@@ -42,7 +43,15 @@ def skills_root(entry):
     return None if root in ("", ".") else root
 
 
-def update(marketplace, vite_changed, fetch=latest_commit, vite_commit=None):
+def bump_patch(version):
+    """0.8.0 -> 0.8.1 (a missing or non-numeric version starts at 0.0.1)."""
+    parts = (version or "0.0.0").split(".")
+    if len(parts) != 3 or not all(p.isdigit() for p in parts):
+        return "0.0.1"
+    return f"{parts[0]}.{parts[1]}.{int(parts[2]) + 1}"
+
+
+def update(marketplace, vite_changed, fetch=latest_commit, vite_commit=None, bump=()):
     """Apply the pins in place; return a list of human-readable changes."""
     changes = []
     for entry in marketplace["plugins"]:
@@ -57,6 +66,9 @@ def update(marketplace, vite_changed, fetch=latest_commit, vite_commit=None):
             if entry.get("version") != version:
                 changes.append(f"vite: antfu/skills {vite_commit[:12]}")
                 entry["version"] = version
+        if entry["name"] in bump:
+            entry["version"] = bump_patch(entry.get("version"))
+            changes.append(f"{entry['name']}: version {entry['version']} (vendored skill updated)")
     return changes
 
 
@@ -67,7 +79,18 @@ def main():
     if os.path.exists(VITE_COMMIT):
         with open(VITE_COMMIT, encoding="utf-8") as f:
             vite_commit = f.read().strip()
-    changes = update(marketplace, "--vite-changed" in sys.argv[1:], vite_commit=vite_commit)
+    args = sys.argv[1:]
+    bump = {args[i + 1] for i, a in enumerate(args[:-1]) if a == "--bump"}
+    changes = update(marketplace, "--vite-changed" in args, vite_commit=vite_commit, bump=bump)
+    versions = {e["name"]: e.get("version") for e in marketplace["plugins"]}
+    for name in bump:
+        path = f"plugins/{name}/.claude-plugin/plugin.json"
+        with open(path, encoding="utf-8") as f:
+            plugin = json.load(f)
+        plugin["version"] = versions[name]
+        with open(path, "w", encoding="utf-8") as f:
+            json.dump(plugin, f, indent=2, ensure_ascii=False)
+            f.write("\n")
     with open(MARKETPLACE, "w", encoding="utf-8") as f:
         json.dump(marketplace, f, indent=2, ensure_ascii=False)
         f.write("\n")
