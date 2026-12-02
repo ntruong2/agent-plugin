@@ -1,8 +1,10 @@
 name: Sync upstream plugins
 
 # Daily: copy the Vite skills from antfu/skills, pin each GitHub-sourced plugin to the newest
-# upstream commit that touched its skills, and commit when anything changed. claude.ai re-reads
-# the marketplace when marketplace.json changes, so the pins carry upstream updates to it.
+# upstream commit that touched its skills, and commit when anything changed. claude.ai picked up
+# pushes made by the repository owner but not those of github-actions[bot], so when the
+# SYNC_PUSH_TOKEN secret (a fine-grained token of the owner with Contents: read and write on this
+# repository) is set, the commit is pushed with it and authored as the owner; otherwise as the bot.
 on:
   schedule:
     - cron: "17 3 * * *"   # every day 03:17 UTC
@@ -16,6 +18,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          token: ${{ secrets.SYNC_PUSH_TOKEN || github.token }}
       - name: Copy Vite skills from antfu/skills
         run: |
           git clone --depth 1 https://github.com/antfu/skills.git /tmp/upstream
@@ -37,10 +41,17 @@ jobs:
           fi
           python3 .github/scripts/sync_upstreams.py $flag | tee /tmp/changes.txt
       - name: Commit if changed
+        env:
+          OWNER_PUSH: ${{ secrets.SYNC_PUSH_TOKEN != '' }}
         run: |
           if [ -n "$(git status --porcelain plugins/vite .claude-plugin/marketplace.json)" ]; then
-            git config user.name "github-actions[bot]"
-            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            if [ "$OWNER_PUSH" = "true" ]; then
+              git config user.name "${{ github.repository_owner }}"
+              git config user.email "${{ github.repository_owner_id }}+${{ github.repository_owner }}@users.noreply.github.com"
+            else
+              git config user.name "github-actions[bot]"
+              git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            fi
             git add plugins/vite .claude-plugin/marketplace.json
             git commit -m "chore: sync upstream plugins" -m "$(cat /tmp/changes.txt)"
             git push
