@@ -4,7 +4,7 @@
     "name": "ntruong2"
   },
   "metadata": {
-    "description": "Agent Plugin setup hook, PixelLab and Playwright MCP plugins, plus Agent Sprite Forge, awesome-gamedev-agent-skills, Playwright, Vite and Meowa skills"
+    "description": "Agent Plugin setup hook, PixelLab, Playwright MCP and Context7 MCP plugins, plus Agent Sprite Forge, awesome-gamedev-agent-skills, Playwright, Vite and Meowa skills"
   },
   "plugins": [
     {
@@ -26,6 +26,13 @@
       "displayName": "Playwright MCP",
       "source": "./plugins/playwright-mcp",
       "description": "Playwright MCP server (headless Chromium) for browsing and testing pages",
+      "version": "0.1.0"
+    },
+    {
+      "name": "context7",
+      "displayName": "Context7",
+      "source": "./plugins/context7",
+      "description": "Context7 MCP server (Upstash, remote): up-to-date library documentation",
       "version": "0.1.0"
     },
     {
