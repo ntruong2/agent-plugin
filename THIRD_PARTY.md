@@ -22,6 +22,10 @@ Fetched at runtime:
 
 The `meowa` skill calls the paid Meowa API at `https://api.meowa.ai`, used under Meowa's own terms.
 
+The Context7 MCP server (`plugins/context7/.mcp.json`) is a remote service of Upstash at
+`https://mcp.context7.com/mcp` ([upstash/context7](https://github.com/upstash/context7), MIT), used under
+Upstash's own terms.
+
 The PixelLab MCP server (`plugins/pixellab/.mcp.json`) is a remote service at
 `https://api.pixellab.ai/mcp`, used under PixelLab's own terms.
 
