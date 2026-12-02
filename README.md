@@ -16,9 +16,11 @@ Marketplace Claude Code `agent-plugin` gồm 8 plugin:
 - Các plugin skill **tự cập nhật theo repo gốc** (không rà trước): GitHub Action
   `sync-upstreams.yml` chạy hằng ngày, ghim mỗi plugin nạp từ GitHub vào commit mới nhất có đổi phần
   skill (`sha` trong `.claude-plugin/marketplace.json`) và đổi `version` của Vite khi bản chép thay
-  đổi. claude.ai đồng bộ lại marketplace khi `marketplace.json` đổi, nên bản mới tới trong vòng một
-  ngày. Danh sách skill của `gamedev` được chép trong `marketplace.json`: skill mới ở upstream chỉ
-  hiện sau khi cập nhật danh sách này.
+  đổi. claude.ai nhận các push của chủ repo nhưng không thấy nhận push của `github-actions[bot]`;
+  đặt secret `SYNC_PUSH_TOKEN` (fine-grained token của chủ repo, quyền Contents: read and write chỉ
+  trên repo này) để workflow push bằng tài khoản chủ repo. Không có secret thì vẫn push bằng bot và
+  cần bấm đồng bộ marketplace trên claude.ai. Danh sách skill của `gamedev` được chép trong
+  `marketplace.json`: skill mới ở upstream chỉ hiện sau khi cập nhật danh sách này.
 - Skill `game-assets` (Meowa) gọi `https://api.meowa.ai`, key từ biến môi trường `MEOWART_API_KEY`; cần Python `requests` và `Pillow`.
 - Plugin `pixellab`: MCP `https://api.pixellab.ai/mcp`, token từ biến môi trường `PIXELLAB_API_KEY`.
 - Plugin `playwright-mcp`: `@playwright/mcp@0.0.83` qua `npx`, trình duyệt headless.
