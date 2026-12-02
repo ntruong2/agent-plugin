@@ -1,0 +1,317 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>SpriteCast touch-up</title>
+<style>
+  :root { --bg: #f4f1ec; --panel: #fffdf9; --ink: #2b2620; --mute: #7a7166; --line: #e2dbd0; --acc: #b5532c;
+          --red: #e0362c; --green: #1fa34a; --blue: #2f6fe0; color-scheme: light; }
+  @media (prefers-color-scheme: dark) { :root { --bg: #1d1a17; --panel: #26221e; --ink: #efe8de; --mute: #a69c8f; --line: #3a342d; --acc: #e08a5f; color-scheme: dark; } }
+  * { box-sizing: border-box; }
+  body { margin: 0; font: 14px/1.4 system-ui, sans-serif; background: var(--bg); color: var(--ink); height: 100vh; display: grid;
+         grid-template-columns: 220px 1fr; grid-template-rows: auto 1fr; }
+  header { grid-column: 1 / 3; display: flex; flex-wrap: wrap; gap: 8px 14px; align-items: center; padding: 10px 14px;
+           border-bottom: 1px solid var(--line); background: var(--panel); }
+  header h1 { font-size: 15px; margin: 0 8px 0 0; }
+  .grp { display: flex; gap: 4px; align-items: center; }
+  button { font: inherit; padding: 5px 10px; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); color: var(--ink); cursor: pointer; }
+  button.on { border-color: var(--acc); box-shadow: inset 0 0 0 1px var(--acc); }
+  button:disabled { opacity: .4; cursor: default; }
+  .sw { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: 5px; vertical-align: -1px; }
+  #list { overflow: auto; border-right: 1px solid var(--line); background: var(--panel); padding: 6px 0; }
+  #list div { padding: 4px 12px; cursor: pointer; font-size: 13px; white-space: nowrap; }
+  #list div.sel { background: var(--bg); font-weight: 600; }
+  #list div.p::after { content: ' ●'; color: var(--acc); }
+  #stage { overflow: auto; position: relative; }
+  #wrap { position: relative; margin: 24px; display: inline-block; }
+  canvas { display: block; image-rendering: pixelated; }
+  #msg { color: var(--mute); font-size: 12px; }
+  .help { color: var(--mute); font-size: 12px; }
+  input[type=range] { width: 90px; }
+</style>
+</head>
+<body>
+<header>
+  <h1 id="title"></h1>
+  <div class="grp" id="modes">
+    <button data-m="clear" class="on"><span class="sw" style="background:var(--red)"></span><span data-i="m_clear"></span></button>
+    <button data-m="back"><span class="sw" style="background:var(--green)"></span><span data-i="m_back"></span></button>
+    <button data-m="front"><span class="sw" style="background:var(--blue)"></span><span data-i="m_front"></span></button>
+    <button data-m="erase" data-i="m_erase"></button>
+    <button id="polyb">⬠ <span data-i="poly"></span></button>
+  </div>
+  <div class="grp"><span data-i="size"></span> <input id="size" type="range" min="1" max="60" value="8"><span id="sizev">8</span></div>
+  <div class="grp"><span data-i="zoom"></span> <button id="zo">−</button><span id="zv">3×</span><button id="zi">+</button></div>
+  <div class="grp">
+    <button id="bgb"></button>
+    <button id="srcb"></button>
+    <button id="resb"></button>
+    <button id="undo" data-i="undo"></button>
+  </div>
+  <span id="msg"></span>
+  <span class="help" data-i="help"></span>
+  <select id="lang" style="margin-left:auto" aria-label="language"><option value="en">English</option><option value="ko">한국어</option><option value="ja">日本語</option><option value="es">Español</option><option value="pt">Português</option><option value="zh">中文</option></select>
+</header>
+<nav id="list"></nav>
+<main id="stage"><div id="wrap"><canvas id="cv"></canvas></div></main>
+<script>
+const COL = { clear: [224, 54, 44], back: [31, 163, 74], front: [47, 111, 224] };
+const BGS = [['pink', '#ff4fd8'], ['green', '#3ce86a'], ['checker', null], ['dark', '#222']];
+let kind = 'character', items = [], cur = -1, mode = 'clear', size = 8, zoom = 3, bgi = 0, showSrc = false, showRes = false;
+let base = null, src = null, mask = null, mctx = null, undo = [], dirty = false, saveT = 0;
+// ---- the words, in six languages (the browser's, or the one picked; kept for next time) ----------------------------------------------------
+const I18N = {
+  en: { title: 'touch-up', m_clear: 'Clear', m_back: 'Bring back', m_front: 'Front piece', m_erase: 'Eraser', poly: 'Polygon', size: 'size', zoom: 'zoom',
+    bg: 'backdrop: {}', bg_pink: 'pink', bg_green: 'green', bg_checker: 'checker', bg_dark: 'dark', src: 'drawing under: {}', res: 'result: {}', on: 'on', off: 'off', undo: 'Undo',
+    help: '1 2 3 E modes · P polygon · [ ] size · Z undo · ←→ next · saved as you paint · 🪑 seats: drag the sitter',
+    seat_help: 'drag her (or the arrow keys) to where she should sit; letting go works the front piece out again',
+    seat_moved: 'moved {} px', seat_moved_go: 'moved {} px - let go to work the front piece out', seat_working: 'working the front piece out…',
+    seat_fail: "not made again - see touchup.py's output",
+    no_src_char: 'no drawing behind this frame (flipped facing): green is off', no_src_prop: 'no drawing kept for this prop (finish it again): green is off',
+    saved: 'saved', not_saved: 'not saved - is touchup.py still running?',
+    poly_help: 'polygon: click the corners; double-click, Enter or the first corner closes it (in the current colour)' },
+  ko: { title: '손질', m_clear: '지우기', m_back: '되살리기', m_front: '앞 조각', m_erase: '지우개', poly: '다각형', size: '크기', zoom: '확대',
+    bg: '배경: {}', bg_pink: '분홍', bg_green: '초록', bg_checker: '체크무늬', bg_dark: '어둡게', src: '원래 그림 겹치기: {}', res: '결과 보기: {}', on: '켬', off: '끔', undo: '되돌리기',
+    help: '1 2 3 E 모드 · P 다각형 · [ ] 크기 · Z 되돌리기 · ←→ 다음 · 칠하면 바로 저장돼요 · 🪑 자리: 앉은 사람을 끌어요',
+    seat_help: '앉을 자리로 끌어 옮겨요(방향키도 돼요). 손을 떼면 앞 조각을 다시 만들어요',
+    seat_moved: '{} px 옮겼어요', seat_moved_go: '{} px 옮겼어요 - 손을 떼면 앞 조각을 다시 만들어요', seat_working: '앞 조각을 만드는 중…',
+    seat_fail: '다시 만들지 못했어요 - touchup.py 출력을 확인해요',
+    no_src_char: '이 프레임 뒤에는 원래 그림이 없어요(좌우 뒤집은 방향): 초록은 꺼져 있어요', no_src_prop: '이 소품은 원래 그림이 남아 있지 않아요(다시 finish 해요): 초록은 꺼져 있어요',
+    saved: '저장했어요', not_saved: '저장하지 못했어요 - touchup.py가 아직 실행 중인가요?',
+    poly_help: '다각형: 꼭짓점을 클릭해요. 더블클릭, Enter, 또는 첫 꼭짓점을 누르면 닫혀요(지금 색으로)' },
+  ja: { title: 'レタッチ', m_clear: '消す', m_back: '戻す', m_front: '前面パーツ', m_erase: '消しゴム', poly: '多角形', size: 'サイズ', zoom: 'ズーム',
+    bg: '背景: {}', bg_pink: 'ピンク', bg_green: '緑', bg_checker: '市松', bg_dark: '暗い', src: '元の絵を重ねる: {}', res: '結果: {}', on: 'オン', off: 'オフ', undo: '元に戻す',
+    help: '1 2 3 E モード · P 多角形 · [ ] サイズ · Z 元に戻す · ←→ 次へ · 塗るたびに保存 · 🪑 座席: 座る人をドラッグ',
+    seat_help: '座る位置までドラッグ(矢印キーでも可)。離すと前面パーツを作り直します',
+    seat_moved: '{} px 移動', seat_moved_go: '{} px 移動 - 離すと前面パーツを作り直します', seat_working: '前面パーツを作成中…',
+    seat_fail: '作り直せませんでした - touchup.py の出力を確認してください',
+    no_src_char: 'このフレームには元の絵がありません(反転した向き): 緑は使えません', no_src_prop: 'この小物には元の絵が残っていません(もう一度 finish してください): 緑は使えません',
+    saved: '保存しました', not_saved: '保存できませんでした - touchup.py は実行中ですか?',
+    poly_help: '多角形: 頂点をクリック。ダブルクリック、Enter、または最初の頂点で閉じます(現在の色で)' },
+  es: { title: 'retoque', m_clear: 'Borrar', m_back: 'Recuperar', m_front: 'Pieza delantera', m_erase: 'Goma', poly: 'Polígono', size: 'tamaño', zoom: 'zoom',
+    bg: 'fondo: {}', bg_pink: 'rosa', bg_green: 'verde', bg_checker: 'cuadros', bg_dark: 'oscuro', src: 'dibujo debajo: {}', res: 'resultado: {}', on: 'sí', off: 'no', undo: 'Deshacer',
+    help: '1 2 3 E modos · P polígono · [ ] tamaño · Z deshacer · ←→ siguiente · se guarda al pintar · 🪑 asientos: arrastra a quien se sienta',
+    seat_help: 'arrástrala (o usa las flechas) hasta donde deba sentarse; al soltar se rehace la pieza delantera',
+    seat_moved: 'movido {} px', seat_moved_go: 'movido {} px - suelta para rehacer la pieza delantera', seat_working: 'rehaciendo la pieza delantera…',
+    seat_fail: 'no se rehízo - mira la salida de touchup.py',
+    no_src_char: 'no hay dibujo detrás de este fotograma (dirección volteada): el verde está desactivado', no_src_prop: 'no se guardó el dibujo de este objeto (vuelve a hacer finish): el verde está desactivado',
+    saved: 'guardado', not_saved: 'no se guardó - ¿sigue abierto touchup.py?',
+    poly_help: 'polígono: haz clic en las esquinas; doble clic, Enter o la primera esquina lo cierra (con el color actual)' },
+  pt: { title: 'retoque', m_clear: 'Apagar', m_back: 'Recuperar', m_front: 'Peça da frente', m_erase: 'Borracha', poly: 'Polígono', size: 'tamanho', zoom: 'zoom',
+    bg: 'fundo: {}', bg_pink: 'rosa', bg_green: 'verde', bg_checker: 'xadrez', bg_dark: 'escuro', src: 'desenho por baixo: {}', res: 'resultado: {}', on: 'sim', off: 'não', undo: 'Desfazer',
+    help: '1 2 3 E modos · P polígono · [ ] tamanho · Z desfazer · ←→ próximo · salva enquanto pinta · 🪑 assentos: arraste quem senta',
+    seat_help: 'arraste-a (ou use as setas) até onde ela deve sentar; ao soltar, a peça da frente é refeita',
+    seat_moved: 'movido {} px', seat_moved_go: 'movido {} px - solte para refazer a peça da frente', seat_working: 'refazendo a peça da frente…',
+    seat_fail: 'não foi refeito - veja a saída do touchup.py',
+    no_src_char: 'não há desenho atrás deste quadro (direção espelhada): o verde está desligado', no_src_prop: 'o desenho deste objeto não foi guardado (rode o finish de novo): o verde está desligado',
+    saved: 'salvo', not_saved: 'não salvo - o touchup.py ainda está rodando?',
+    poly_help: 'polígono: clique nos cantos; clique duplo, Enter ou o primeiro canto fecha (na cor atual)' },
+  zh: { title: '修图', m_clear: '清除', m_back: '恢复', m_front: '前景部件', m_erase: '橡皮擦', poly: '多边形', size: '大小', zoom: '缩放',
+    bg: '背景：{}', bg_pink: '粉色', bg_green: '绿色', bg_checker: '棋盘格', bg_dark: '深色', src: '叠加原画：{}', res: '结果：{}', on: '开', off: '关', undo: '撤销',
+    help: '1 2 3 E 模式 · P 多边形 · [ ] 大小 · Z 撤销 · ←→ 下一张 · 涂完即保存 · 🪑 座位：拖动坐着的人',
+    seat_help: '把她拖到该坐的位置（也可用方向键）；松开后会重新生成前景部件',
+    seat_moved: '已移动 {} px', seat_moved_go: '已移动 {} px - 松开以重新生成前景部件', seat_working: '正在生成前景部件…',
+    seat_fail: '未能重新生成 - 请查看 touchup.py 的输出',
+    no_src_char: '此帧后面没有原画（翻转的朝向）：绿色不可用', no_src_prop: '此道具没有保留原画（请重新 finish）：绿色不可用',
+    saved: '已保存', not_saved: '未保存 - touchup.py 还在运行吗？',
+    poly_help: '多边形：点击各个顶点；双击、Enter 或点击第一个顶点即可闭合（使用当前颜色）' },
+};
+let LANG = 'en';
+try { LANG = localStorage.getItem('touchup-lang') || ''; } catch (e) { LANG = ''; }
+if (!I18N[LANG]) { const nav = (navigator.language || 'en').slice(0, 2); LANG = I18N[nav] ? nav : 'en'; }
+function t(k, v) { const s = (I18N[LANG] || I18N.en)[k] ?? I18N.en[k] ?? k; return v === undefined ? s : s.replace('{}', v); }
+let said = null, who = '';    // the message showing (key, value), so a new language says it again
+function say(k, v) { said = k ? [k, v] : null; document.getElementById('msg').textContent = k ? t(k, v) : ''; }
+function toggles() {
+  document.getElementById('bgb').textContent = t('bg', t('bg_' + BGS[bgi][0]));
+  document.getElementById('srcb').textContent = t('src', t(showSrc ? 'on' : 'off'));
+  document.getElementById('resb').textContent = t('res', t(showRes ? 'on' : 'off'));
+}
+function words() {
+  document.documentElement.lang = LANG; for (const el of document.querySelectorAll('[data-i]')) el.textContent = t(el.dataset.i);
+  document.getElementById('title').textContent = t('title') + (who ? ` · ${who}` : ''); toggles(); if (said) say(...said);
+}
+const cv = document.getElementById('cv'), cx = cv.getContext('2d');
+const $ = (id) => document.getElementById(id);
+const img = (url) => new Promise((ok) => { const i = new Image(); i.onload = () => ok(i); i.onerror = () => ok(null); i.src = url + '?t=' + Date.now(); });
+
+async function init() {
+  const j = await (await fetch('/list')).json(); kind = j.kind; items = j.items; who = j.name; words();
+  if (kind !== 'prop') document.querySelector('[data-m=front]').style.display = 'none';
+  const L = $('list'); L.innerHTML = '';
+  items.forEach((it, i) => { const e = document.createElement('div'); e.textContent = (it.seat ? '🪑 ' : '') + it.rel.replace(/^frames\//, '').replace(/\.png$/, '').replace(/(^|\/)seat\//, '$1'); e.onclick = () => open(i); L.appendChild(e); });
+  marks(); open(0);
+}
+function marks() { [...$('list').children].forEach((e, i) => { e.className = (i === cur ? 'sel ' : '') + (items[i].painted ? 'p' : ''); }); }
+
+// a seated character on the prop (seat.py): drag them, or the arrow keys; letting go makes the seat again from there
+let seat = null;
+async function openSeat(i) {
+  const rel = encodeURI(items[i].rel), info = await (await fetch('/seat/' + rel + '/info')).json();
+  const [sp, fr, fp] = await Promise.all(['sprite', 'frame', 'front'].map((k) => img('/seat/' + rel + '/' + k)));
+  seat = { info, sp, fr, fp, n: [...(info.nudge_px || [0, 0])], saved: [...(info.nudge_px || [0, 0])] }; base = null;
+  document.getElementById('modes').style.visibility = 'hidden';
+  say('seat_help');
+  drawSeat();
+}
+function drawSeat() {
+  const s = seat, k = s.info.scale, fw = s.fr.width * k, fh = s.fr.height * k;
+  const tl = s.info.top_left_in_sprite, x = tl[0] + s.n[0] - s.saved[0], y = tl[1] + s.n[1] - s.saved[1];
+  const L = Math.min(0, x) - 20, T = Math.min(0, y) - 20, R = Math.max(s.sp.width, x + fw) + 20, B = Math.max(s.sp.height, y + fh) + 20;
+  s.L = L; s.T = T; cv.width = (R - L) * zoom; cv.height = (B - T) * zoom; cx.imageSmoothingEnabled = true;
+  const bg = BGS[bgi][1]; cx.fillStyle = bg || '#f0ece4'; cx.fillRect(0, 0, cv.width, cv.height);
+  cx.drawImage(s.sp, -L * zoom, -T * zoom, s.sp.width * zoom, s.sp.height * zoom);
+  cx.drawImage(s.fr, (x - L) * zoom, (y - T) * zoom, fw * zoom, fh * zoom);
+  const moved = s.n[0] !== s.saved[0] || s.n[1] !== s.saved[1];
+  if (s.fp && !moved) cx.drawImage(s.fp, -L * zoom, -T * zoom, s.sp.width * zoom, s.sp.height * zoom);
+  say(moved ? 'seat_moved_go' : 'seat_moved', `${s.n[0]}, ${s.n[1]}`);
+}
+async function saveSeat() {
+  const s = seat; if (s.n[0] === s.saved[0] && s.n[1] === s.saved[1]) return;
+  say('seat_working');
+  const r = await fetch('/nudge', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ rel: items[cur].rel, dx: s.n[0], dy: s.n[1] }) }).catch(() => null);
+  if (!r || !r.ok) { say('seat_fail'); return; }
+  items[cur].painted = s.n[0] !== 0 || s.n[1] !== 0; marks(); await openSeat(cur);
+}
+
+async function open(i) {
+  if (i < 0 || i >= items.length) return;
+  await flush(); cur = i; marks(); undo = []; seat = null; document.getElementById('modes').style.visibility = '';
+  if (items[i].seat) return openSeat(i);
+  const rel = encodeURI(items[i].rel);
+  [base, src] = await Promise.all([img('/base/' + rel), img('/src/' + rel)]);
+  const m = await img('/mask/' + rel);
+  mask = document.createElement('canvas'); mask.width = base.width; mask.height = base.height; mctx = mask.getContext('2d');
+  if (m) mctx.drawImage(m, 0, 0);
+  document.querySelector('[data-m=back]').disabled = !src;
+  if (!src && mode === 'back') setMode('clear');
+  say(src ? '' : (kind === 'character' ? 'no_src_char' : 'no_src_prop'));
+  draw();
+}
+
+function draw() {
+  if (seat) return drawSeat();
+  if (!base) return;
+  cv.width = base.width * zoom; cv.height = base.height * zoom; cx.imageSmoothingEnabled = false;
+  const bg = BGS[bgi][1];
+  if (bg) { cx.fillStyle = bg; cx.fillRect(0, 0, cv.width, cv.height); }
+  else { const s = 8 * zoom; for (let y = 0; y < cv.height; y += s) for (let x = 0; x < cv.width; x += s) { cx.fillStyle = ((x + y) / s) % 2 ? '#ccc' : '#fff'; cx.fillRect(x, y, s, s); } }
+  if (showSrc && src) { cx.globalAlpha = 0.45; cx.drawImage(src, 0, 0, cv.width, cv.height); cx.globalAlpha = 1; }
+  if (showRes) { cx.drawImage(result(), 0, 0, cv.width, cv.height); return; }
+  cx.drawImage(base, 0, 0, cv.width, cv.height);
+  cx.globalAlpha = 0.55; cx.drawImage(mask, 0, 0, cv.width, cv.height); cx.globalAlpha = 1;
+  drawPoly();
+}
+// ---- polygon: click the corners; double-click, Enter or the first corner again closes it and fills it in the current mode (red, green,
+// blue, or the eraser); Backspace takes the last corner back, Esc drops it
+let poly = false, pts = [], hover = null;
+function drawPoly() {
+  if (!poly || !pts.length) return;
+  const c = mode === 'erase' ? [0, 0, 0] : COL[mode];
+  cx.save(); cx.strokeStyle = `rgb(${c.join(',')})`; cx.lineWidth = 2; cx.setLineDash([6, 4]); cx.beginPath();
+  pts.forEach(([x, y], i) => (i ? cx.lineTo : cx.moveTo).call(cx, x * zoom, y * zoom));
+  if (hover) cx.lineTo(hover[0] * zoom, hover[1] * zoom);
+  cx.stroke(); cx.setLineDash([]); cx.fillStyle = '#fff';
+  for (const [x, y] of pts) { cx.beginPath(); cx.arc(x * zoom, y * zoom, 4, 0, 7); cx.fill(); cx.stroke(); }
+  cx.restore();
+}
+function closePoly() {
+  if (pts.length < 3) { pts = []; draw(); return; }
+  undo.push(mctx.getImageData(0, 0, mask.width, mask.height)); if (undo.length > 40) undo.shift();
+  // filled pixel by pixel (inside the outline by the even-odd rule): the colours must stay pure to be read back
+  const xs = pts.map((p) => p[0]), ys = pts.map((p) => p[1]);
+  const x0 = Math.max(0, Math.floor(Math.min(...xs))), x1 = Math.min(mask.width - 1, Math.ceil(Math.max(...xs)));
+  const y0 = Math.max(0, Math.floor(Math.min(...ys))), y1 = Math.min(mask.height - 1, Math.ceil(Math.max(...ys)));
+  const inside = (x, y) => { let c = false; for (let i = 0, j = pts.length - 1; i < pts.length; j = i++) { const [xi, yi] = pts[i], [xj, yj] = pts[j];
+    if ((yi > y) !== (yj > y) && x < (xj - xi) * (y - yi) / (yj - yi) + xi) c = !c; } return c; };
+  if (mode !== 'erase') { const [R, G, B] = COL[mode]; mctx.fillStyle = `rgb(${R},${G},${B})`; }
+  for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) if (inside(x + 0.5, y + 0.5)) { if (mode === 'erase') mctx.clearRect(x, y, 1, 1); else mctx.fillRect(x, y, 1, 1); }
+  pts = []; hover = null; dirty = true; draw(); queueSave();
+}
+
+function result() {        // what --apply will make: green from the drawing, red cleared (the front piece only outlined by its colour)
+  const c = document.createElement('canvas'); c.width = base.width; c.height = base.height; const g = c.getContext('2d');
+  g.drawImage(base, 0, 0); const o = g.getImageData(0, 0, c.width, c.height), m = mctx.getImageData(0, 0, c.width, c.height);
+  let s = null; if (src) { const t = document.createElement('canvas'); t.width = c.width; t.height = c.height; const tg = t.getContext('2d'); tg.drawImage(src, 0, 0); s = tg.getImageData(0, 0, c.width, c.height); }
+  for (let p = 0; p < o.data.length; p += 4) {
+    if (m.data[p + 3] < 40) continue; const r = m.data[p], gg = m.data[p + 1], b = m.data[p + 2];
+    if (r > 150 && gg < 120 && b < 120) o.data[p + 3] = 0;
+    else if (gg > 150 && r < 120 && b < 120 && s) { o.data[p] = s.data[p]; o.data[p + 1] = s.data[p + 1]; o.data[p + 2] = s.data[p + 2]; o.data[p + 3] = 255; }
+  }
+  g.putImageData(o, 0, 0); return c;
+}
+
+let down = false, last = null;
+function at(e) { const r = cv.getBoundingClientRect(); return [(e.clientX - r.left) / zoom, (e.clientY - r.top) / zoom]; }
+function dab(x, y) {
+  const r = size / 2;
+  if (mode === 'erase') { mctx.save(); mctx.globalCompositeOperation = 'destination-out'; mctx.beginPath(); mctx.arc(x, y, r, 0, 7); mctx.fill(); mctx.restore(); return; }
+  const [R, G, B] = COL[mode]; mctx.fillStyle = `rgb(${R},${G},${B})`;
+  // hard edges: the colour must stay pure to be read back
+  const x0 = Math.floor(x - r), y0 = Math.floor(y - r), n = Math.ceil(size) + 1;
+  for (let yy = y0; yy <= y0 + n; yy++) for (let xx = x0; xx <= x0 + n; xx++) if ((xx + 0.5 - x) ** 2 + (yy + 0.5 - y) ** 2 <= r * r + 0.25) mctx.fillRect(xx, yy, 1, 1);
+}
+function stroke(a, b) { const d = Math.hypot(b[0] - a[0], b[1] - a[1]), n = Math.max(1, Math.ceil(d / Math.max(0.5, size / 4))); for (let i = 0; i <= n; i++) dab(a[0] + (b[0] - a[0]) * i / n, a[1] + (b[1] - a[1]) * i / n); }
+cv.addEventListener('dblclick', (e) => { if (poly && !seat) { e.preventDefault(); pts.pop(); closePoly(); } });
+cv.addEventListener('pointermove', (e) => { if (poly && pts.length && !seat) { hover = at(e); draw(); } });
+let grab = null;
+cv.addEventListener('pointerdown', (e) => { if (seat) { grab = [e.clientX, e.clientY, ...seat.n]; cv.setPointerCapture(e.pointerId); } });
+cv.addEventListener('pointermove', (e) => { if (seat && grab) { seat.n = [grab[2] + Math.round((e.clientX - grab[0]) / zoom), grab[3] + Math.round((e.clientY - grab[1]) / zoom)]; drawSeat(); } });
+cv.addEventListener('pointerup', () => { if (seat && grab) { grab = null; saveSeat(); } });
+cv.addEventListener('pointerdown', (e) => {
+  if (seat || !base || showRes) return;
+  if (poly) {
+    const p = at(e);
+    if (pts.length > 2 && Math.hypot((p[0] - pts[0][0]) * zoom, (p[1] - pts[0][1]) * zoom) < 10) return closePoly();
+    pts.push(p); draw(); return;
+  } down = true; cv.setPointerCapture(e.pointerId); undo.push(mctx.getImageData(0, 0, mask.width, mask.height)); if (undo.length > 40) undo.shift(); last = at(e); dab(...last); dirty = true; draw(); });
+cv.addEventListener('pointermove', (e) => { if (!down) return; const p = at(e); stroke(last, p); last = p; draw(); });
+cv.addEventListener('pointerup', () => { if (!down) return; down = false; queueSave(); });
+
+function queueSave() { clearTimeout(saveT); saveT = setTimeout(flush, 600); }
+async function flush() {
+  clearTimeout(saveT); if (!dirty || cur < 0) return; dirty = false;
+  const any = mctx.getImageData(0, 0, mask.width, mask.height).data.some((v, i) => i % 4 === 3 && v > 0);
+  try {
+    await fetch('/save', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ rel: items[cur].rel, png: mask.toDataURL('image/png') }) });
+    items[cur].painted = any; marks(); say('saved');
+  } catch (e) { dirty = true; say('not_saved'); }
+}
+
+function setMode(m) { mode = m; document.querySelectorAll('#modes button[data-m]').forEach((b) => b.classList.toggle('on', b.dataset.m === m)); draw(); }
+document.querySelectorAll('#modes button[data-m]').forEach((b) => b.onclick = () => !b.disabled && setMode(b.dataset.m));
+$('polyb').onclick = () => { poly = !poly; pts = []; hover = null; $('polyb').classList.toggle('on', poly);
+  say(poly ? 'poly_help' : ''); draw(); };
+$('size').oninput = (e) => { size = +e.target.value; $('sizev').textContent = size; };
+const setZoom = (z) => { zoom = Math.max(1, Math.min(10, z)); $('zv').textContent = zoom + '×'; draw(); };
+$('zi').onclick = () => setZoom(zoom + 1); $('zo').onclick = () => setZoom(zoom - 1);
+$('bgb').onclick = () => { bgi = (bgi + 1) % BGS.length; toggles(); draw(); };
+$('srcb').onclick = () => { showSrc = !showSrc; toggles(); draw(); };
+$('resb').onclick = () => { showRes = !showRes; toggles(); draw(); };
+$('undo').onclick = () => { const u = undo.pop(); if (u) { mctx.putImageData(u, 0, 0); dirty = true; draw(); queueSave(); } };
+addEventListener('keydown', (e) => {
+  if (e.target.tagName === 'INPUT' || e.target.tagName === 'SELECT') return;
+  if (seat && e.key.startsWith('Arrow')) {                // a seated character: a pixel at a time
+    e.preventDefault(); const d = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[e.key];
+    seat.n = [seat.n[0] + d[0], seat.n[1] + d[1]]; drawSeat(); clearTimeout(seat.t); seat.t = setTimeout(saveSeat, 700); return;
+  }
+  if (poly && e.key === 'Enter') { e.preventDefault(); return closePoly(); }
+  if (poly && e.key === 'Escape') { pts = []; hover = null; return draw(); }
+  if (poly && e.key === 'Backspace' && pts.length) { e.preventDefault(); pts.pop(); return draw(); }
+  const k = e.key.toLowerCase();
+  if (k === '1') setMode('clear'); else if (k === '2' && src) setMode('back'); else if (k === '3' && kind === 'prop') setMode('front'); else if (k === 'e') setMode('erase');
+  else if (k === '[') { size = Math.max(1, size - 1); $('size').value = size; $('sizev').textContent = size; }
+  else if (k === ']') { size = Math.min(60, size + 1); $('size').value = size; $('sizev').textContent = size; }
+  else if (k === 'z') $('undo').onclick();
+  else if (k === 'p') $('polyb').onclick();
+  else if (e.key === 'ArrowRight' || e.key === 'ArrowDown') { e.preventDefault(); open(cur + 1); }
+  else if (e.key === 'ArrowLeft' || e.key === 'ArrowUp') { e.preventDefault(); open(cur - 1); }
+});
+addEventListener('beforeunload', () => { if (dirty) navigator.sendBeacon && flush(); });
+$('lang').value = LANG; words();
+$('lang').onchange = () => { LANG = $('lang').value; try { localStorage.setItem('touchup-lang', LANG); } catch (e) {} words(); };
+init();
+</script>
+</body>
+</html>

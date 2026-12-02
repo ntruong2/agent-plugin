@@ -31,7 +31,7 @@ heavy=0
 case "$source_evt" in startup|resume) heavy=1 ;; esac
 
 need_py=0
-(cd / && python3 -I -c 'import PIL, numpy, scipy, resvg_py') >/dev/null 2>&1 || need_py=1
+(cd / && python3 -I -c 'import PIL, numpy, scipy, resvg_py, playwright') >/dev/null 2>&1 || need_py=1
 
 need_pw=1
 for c in "${AGENT_PLUGIN_CHROMIUM:-}" /opt/pw-browsers/chromium; do
@@ -72,7 +72,7 @@ fi
 if [ "$need_py" = 0 ] && [ "$need_pw" = 0 ] && [ "${#repos[@]}" = 0 ]; then exit 0; fi
 
 if [ "$cloud" = 0 ]; then
-  [ "$need_py" = 1 ] && echo "agent-plugin: Python packages for the sprite/map skills are missing: python3 -m pip install --user pillow numpy \"scipy>=1.11\" \"resvg-py>=0.5,<0.6\""
+  [ "$need_py" = 1 ] && echo "agent-plugin: Python packages for the sprite/map skills are missing: python3 -m pip install --user pillow numpy \"scipy>=1.11\" playwright \"resvg-py>=0.5,<0.6\""
   [ "$need_pw" = 1 ] && echo "agent-plugin: no Playwright Chromium found; run: npx playwright install chromium"
   exit 0
 fi

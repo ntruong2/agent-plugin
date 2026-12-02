@@ -1,8 +1,8 @@
 {
   "name": "agent-plugin",
   "displayName": "Agent Plugin",
-  "version": "0.7.0",
-  "description": "Setup hook that installs the tools the game-dev skills need in cloud sessions (Python packages, Chromium, repo dependencies) and a paid-call policy",
+  "version": "0.8.0",
+  "description": "Setup hook that installs the tools the game-dev skills need in cloud sessions (Python packages, Chromium, repo dependencies), a paid-call policy, and two vendored skills: img2threejs (reference image to procedural Three.js model) and SpriteCast (game sprites at true size and camera angle from a 3D guide)",
   "author": {
     "name": "ntruong2"
   }

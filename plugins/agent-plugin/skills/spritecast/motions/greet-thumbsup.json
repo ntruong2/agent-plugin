@@ -1,0 +1,55 @@
+{
+ "clips": {
+  "walk": {
+   "src": "quaternius/UAL1_Standard.glb#Walk_Formal_Loop",
+   "travel": "quaternius/UAL1_Standard_RM.glb#Walk_Formal_Loop"
+  },
+  "idle": {
+   "src": "quaternius/UAL1_Standard.glb#Idle_Loop",
+   "stance": 1.5
+  },
+  "yes": {
+   "src": "quaternius/UAL2_Standard.glb#Yes",
+   "stance": 1.5
+  }
+ },
+ "upright": [
+  6,
+  10
+ ],
+ "steps": [
+  {
+   "clip": "idle",
+   "secs": 0.6
+  },
+  {
+   "clip": "walk",
+   "secs": 3.0
+  },
+  {
+   "clip": "walk",
+   "secs": 1.3,
+   "turn": [
+    0,
+    38
+   ]
+  },
+  {
+   "clip": "idle",
+   "secs": 0.8,
+   "turn": [
+    38,
+    45
+   ]
+  },
+  {
+   "clip": "yes",
+   "turn": 45
+  },
+  {
+   "clip": "idle",
+   "secs": 1.2,
+   "turn": 45
+  }
+ ]
+}

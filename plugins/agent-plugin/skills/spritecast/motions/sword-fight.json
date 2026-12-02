@@ -1,0 +1,12 @@
+{"clips": {"idle": {"src": "quaternius/UAL1_Standard.glb#Sword_Idle"},
+           "slash": {"src": "quaternius/UAL1_Standard.glb#Sword_Attack"},
+           "a": {"src": "quaternius/UAL2_Standard.glb#Sword_Regular_A"},
+           "b": {"src": "quaternius/UAL2_Standard.glb#Sword_Regular_B"},
+           "c": {"src": "quaternius/UAL2_Standard.glb#Sword_Regular_C"}},
+ "upright": [6, 10],
+ "blend": 0.2,
+ "steps": [{"clip": "idle", "secs": 0.8, "loop": true},
+           {"clip": "slash"},
+           {"clip": "idle", "secs": 0.8, "loop": true},
+           {"clip": "a"}, {"clip": "b", "blend": 0.05}, {"clip": "c", "blend": 0.05, "ground": false},
+           {"clip": "idle", "secs": 0.8, "loop": true}]}
