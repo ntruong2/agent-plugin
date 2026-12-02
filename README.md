@@ -4,7 +4,7 @@ Marketplace Claude Code `agent-plugin` gồm 9 plugin:
 
 | Plugin | Nội dung | Nguồn |
 |---|---|---|
-| **Agent Plugin** (`agent-plugin`) | Hook tự cài công cụ (Python, Chromium, dependency repo), nhắc "hỏi trước khi gọi API trả phí", và skill `img2threejs`: dựng lại vật thể hoặc nhân vật từ một ảnh thành model Three.js bằng code | repo này; skill chép từ [img2threejs/img2threejs](https://github.com/img2threejs/img2threejs), GitHub Action đồng bộ hằng ngày |
+| **Agent Plugin** (`agent-plugin`) | Hook tự cài công cụ (Python, Chromium, dependency repo), nhắc "hỏi trước khi gọi API trả phí", skill `img2threejs` (dựng lại vật thể hoặc nhân vật từ một ảnh thành model Three.js bằng code) và skill `spritecast` (sprite game đúng tỉ lệ và góc camera từ khung 3D: đồ vật isometric, nhân vật đi 8 hướng, pixel art) | repo này; skill chép từ [img2threejs/img2threejs](https://github.com/img2threejs/img2threejs) và [Sunghwan0112/spritecast](https://github.com/Sunghwan0112/spritecast), GitHub Action đồng bộ hằng ngày |
 | **PixelLab** (`pixellab`) | MCP `pixellab`: nhân vật, animation, tileset, map pixel art bằng AI (cần `PIXELLAB_API_KEY`) | repo này |
 | **Playwright MCP** (`playwright-mcp`) | MCP `playwright`: duyệt và kiểm thử trang web bằng Chromium headless | repo này |
 | **Context7** (`context7`) | MCP `context7`: tài liệu thư viện mới nhất theo đúng phiên bản (`resolve-library-id`, `query-docs`) | repo này, server của [Upstash](https://github.com/upstash/context7) |
@@ -23,6 +23,7 @@ Marketplace Claude Code `agent-plugin` gồm 9 plugin:
   cần bấm đồng bộ marketplace trên claude.ai. Danh sách skill của `gamedev` được chép trong
   `marketplace.json`: skill mới ở upstream chỉ hiện sau khi cập nhật danh sách này.
 - Skill `img2threejs` (trong Agent Plugin, gọi bằng `/agent-plugin:img2threejs`) chỉ dùng thư viện chuẩn Python ≥ 3.10 và Node ≥ 18, không gọi API trả phí. Mỗi lần bản gốc đổi, workflow nâng phiên bản patch của Agent Plugin.
+- Skill `spritecast` (trong Agent Plugin, gọi bằng `/agent-plugin:spritecast`) vẽ bằng OpenAI: key từ biến môi trường `OPENAI_API_KEY`, thêm `TRIPO_API_KEY` (hoặc `MESHY_API_KEY`) nếu dựng model 3D riêng cho nhân vật. Mỗi bước tốn tiền đều báo giá và chờ đồng ý. `SPRITECAST_DRAW=manual` để tự vẽ trong ứng dụng ChatGPT, không tốn phí API. Chỉ chép thư mục skill, không chép hook của họ (hook đó chỉ chuyển key từ cài đặt plugin sang biến môi trường).
 - Skill `game-assets` (Meowa) gọi `https://api.meowa.ai`, key từ biến môi trường `MEOWART_API_KEY`; cần Python `requests` và `Pillow`.
 - Plugin `pixellab`: MCP `https://api.pixellab.ai/mcp`, token từ biến môi trường `PIXELLAB_API_KEY`.
 - Plugin `context7`: MCP từ xa `https://mcp.context7.com/mcp` của Upstash, không cần key (có giới hạn lượt gọi).
@@ -34,7 +35,7 @@ Marketplace Claude Code `agent-plugin` gồm 9 plugin:
 
 Khi phiên bắt đầu hoặc được mở lại, hook kiểm tra (dưới 1 giây khi đã đủ):
 
-- thư viện Python của skill vẽ: `pillow numpy scipy resvg-py`;
+- thư viện Python của skill vẽ: `pillow numpy scipy resvg-py playwright`;
 - Chromium cho Playwright (`/opt/pw-browsers/chromium`, `PLAYWRIGHT_BROWSERS_PATH` hoặc thư mục cache của Playwright);
 - repo trong `/home/user/*` có `package.json` mà chưa có `node_modules`.
 

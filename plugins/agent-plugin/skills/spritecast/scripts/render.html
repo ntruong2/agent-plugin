@@ -1,0 +1,318 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>SpriteCast render</title>
+<script type="importmap">{"imports": {"three": "./vendor/three/three.module.js", "three/addons/": "./vendor/three/addons/"}}</script>
+</head><body style="margin:0;background:transparent">
+<script type="module">
+// A prop at its real size seen by a game's camera: orthographic, looking `pitch`° down at the prop turned `yaw`° (by default 30° and
+// 45°: the 2:1 isometric view, tiles twice as wide as tall). Driven by isoprop.py through Playwright: setup(spec) → shot() / shadowShot()
+// / toCanvas().
+//
+// Spec axes ("game axes"): x runs to the screen's lower right, y to its lower left, h up; metres; the footprint's back (top) corner at
+// x = 0, y = 0. Inside the scene: model x = −(y − D/2), model z = x − W/2, model y = h, and the whole prop turned 45° about the up axis.
+import * as THREE from 'three';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+
+let PITCH = 30 * Math.PI / 180, YAW = 45;
+// the light the shadows fall by: per metre up, a point lands this far along world x and z (away from the camera and to the left —
+// up and to the left on screen; mirrored for light from the upper left). Fixed to the screen, not to the prop.
+let SHADOW = [-0.42, -0.78];
+const renderer = new THREE.WebGLRenderer({ alpha: true, antialias: true, preserveDrawingBuffer: true });
+renderer.setPixelRatio(1); renderer.setClearColor(0x000000, 0); renderer.outputColorSpace = THREE.SRGBColorSpace;
+document.body.appendChild(renderer.domElement);
+const scene = new THREE.Scene();
+scene.add(new THREE.AmbientLight(0xffffff, 2.3));
+const sun = new THREE.DirectionalLight(0xfff4e8, 1.4); sun.position.set(2, 4, 3); scene.add(sun);   // light from the upper right
+const cam = new THREE.OrthographicCamera(-1, 1, 1, -1, 0.1, 100);
+const aim = () => { cam.position.set(0, 10 * Math.sin(PITCH), 10 * Math.cos(PITCH)); cam.lookAt(0, 0, 0); };
+aim();
+let prop = null, foot = [1, 1], size = [1, 1];
+
+// three light bands, hard edges: flat, readable shapes for the drawing over them
+const steps = new Uint8Array([90, 170, 255]);
+const ramp = new THREE.DataTexture(steps, 3, 1, THREE.RedFormat); ramp.minFilter = ramp.magFilter = THREE.NearestFilter; ramp.needsUpdate = true;
+const toon = (c) => new THREE.MeshToonMaterial({ color: c, gradientMap: ramp });
+const edges = (geo) => new THREE.LineSegments(new THREE.EdgesGeometry(geo, 30), new THREE.LineBasicMaterial({ color: 0x333333 }));
+const colour = (c) => (typeof c === 'string' ? new THREE.Color(c) : new THREE.Color(c ?? 0xc8ccd2));
+
+// one block of the spec → a mesh in model space. box: [x0, x1, y0, y1, h0, h1]; a cylinder fills its box along `axis` ('x' | 'y' | 'h')
+function block(b, W, D) {
+  if (b.seg) {                                     // a limb: a round segment from one point to another (game axes), radius b.r
+    const [ax, ay, ah, bx, by, bh] = b.seg, A = new THREE.Vector3(-(ay - D / 2), ah, ax - W / 2), B = new THREE.Vector3(-(by - D / 2), bh, bx - W / 2);
+    const len = A.distanceTo(B), geo = new THREE.CylinderGeometry(b.r, b.r, Math.max(len, 1e-3), 24);
+    const m = new THREE.Mesh(geo, toon(colour(b.color)));
+    m.position.copy(A).add(B).multiplyScalar(0.5);
+    m.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), B.clone().sub(A).normalize());
+    return m;
+  }
+  if (b.arc) {                // a ring's sector (a curved bench's seat or back): [cx, cy, r0, r1, a0, a1, h0, h1] - its centre in the
+    // footprint (it may lie outside it), radii and angles (degrees: 0 along +x, 90 along +y) in game axes, from h0 to h1 m up
+    const [cx, cy, r0, r1, a0d, a1d, h0, h1] = b.arc, a0 = a0d * Math.PI / 180, a1 = a1d * Math.PI / 180;
+    const P = (r, a, h) => [-((cy + r * Math.sin(a)) - D / 2), h, (cx + r * Math.cos(a)) - W / 2];
+    const n = Math.max(6, Math.ceil(Math.abs(a1 - a0) / 0.03)), t = [];
+    const quad = (A, B, C, E, flip) => t.push(...(flip ? [[A, C, B], [A, E, C]] : [[A, B, C], [A, C, E]]));
+    for (let i = 0; i < n; i++) {
+      const a = a0 + (a1 - a0) * i / n, e = a0 + (a1 - a0) * (i + 1) / n;
+      quad(P(r0, a, h1), P(r1, a, h1), P(r1, e, h1), P(r0, e, h1), false); quad(P(r0, a, h0), P(r1, a, h0), P(r1, e, h0), P(r0, e, h0), true);
+      quad(P(r1, a, h0), P(r1, e, h0), P(r1, e, h1), P(r1, a, h1), false); quad(P(r0, a, h0), P(r0, e, h0), P(r0, e, h1), P(r0, a, h1), true);
+    }
+    quad(P(r0, a0, h0), P(r1, a0, h0), P(r1, a0, h1), P(r0, a0, h1), true); quad(P(r0, a1, h0), P(r1, a1, h0), P(r1, a1, h1), P(r0, a1, h1), false);
+    const geo = new THREE.BufferGeometry(); geo.setAttribute('position', new THREE.Float32BufferAttribute(t.flat(2), 3)); geo.computeVertexNormals();
+    const m = new THREE.Mesh(geo, toon(colour(b.color))); m.material.side = THREE.DoubleSide; m.add(edges(geo)); return m;
+  }
+  const [x0, x1, y0, y1, h0, h1] = b.box;
+  const sx = y1 - y0, sy = h1 - h0, sz = x1 - x0;                          // model x ← game y, model y ← h, model z ← game x
+  let geo;
+  if (b.axis) {
+    const len = { x: sz, y: sx, h: sy }[b.axis];
+    const r = Math.min(...Object.entries({ x: sz, y: sx, h: sy }).filter(([k]) => k !== b.axis).map(([, v]) => v)) / 2;
+    geo = new THREE.CylinderGeometry(r, r, len, 40);
+    if (b.axis === 'x') geo.rotateX(Math.PI / 2); else if (b.axis === 'y') geo.rotateZ(Math.PI / 2);
+  } else if (b.shape === 'sphere') { geo = new THREE.SphereGeometry(0.5, 32, 16); geo.scale(sx, sy, sz); }   // an ellipsoid filling its box
+  else geo = new THREE.BoxGeometry(sx, sy, sz);
+  const m = new THREE.Mesh(geo, toon(colour(b.color)));
+  m.position.set(-((y0 + y1) / 2 - D / 2), (h0 + h1) / 2, (x0 + x1) / 2 - W / 2);
+  m.add(edges(geo)); return m;
+}
+
+// ---- a person: one of SpriteCast's rigged mannequins (man, woman, child), put in a pose and made a plain mesh -----------------------
+// The pose is the spec's: per limb two directions, each (out, fwd) degrees from hanging straight down - upper arm and forearm, thigh and
+// shin; side 1 is the figure's left. The rig faces +z, its left is +x.
+const limbDir = (out, fwd, s) => { const o = out * Math.PI / 180, f = fwd * Math.PI / 180; return new THREE.Vector3(s * Math.sin(o), -Math.cos(o) * Math.cos(f), Math.cos(o) * Math.sin(f)); };
+function aimBone(b, c, d) {                 // the bone turned (in the world) so that its line to its child lies along d
+  b.updateWorldMatrix(true, false); c.updateWorldMatrix(true, false);
+  const cur = new THREE.Vector3().setFromMatrixPosition(c.matrixWorld).sub(new THREE.Vector3().setFromMatrixPosition(b.matrixWorld)).normalize();
+  const q = new THREE.Quaternion().setFromUnitVectors(cur, d.clone().normalize());
+  const wq = b.getWorldQuaternion(new THREE.Quaternion()), pq = b.parent.getWorldQuaternion(new THREE.Quaternion());
+  b.quaternion.copy(pq.invert().multiply(q).multiply(wq)); b.updateWorldMatrix(false, true);
+}
+// which way a palm faces: at rest (arms held out from the body) it faces down and in - down, less what of that lies along the forearm.
+// Kept in the hand's own frame, it is known again after any pose; then forearm and hand are turned about the forearm's line, half
+// each, until it faces as asked: 'front', 'back', 'in' (toward the body), 'out', 'up', 'down'.
+const PALM = { front: () => [0, 0, 1], back: () => [0, 0, -1], up: () => [0, 1, 0], down: () => [0, -1, 0], in: (s) => [-s, 0, 0], out: (s) => [s, 0, 0] };
+const wpos = (b) => new THREE.Vector3().setFromMatrixPosition(b.matrixWorld);
+function turnAbout(b, axis, angle) {       // the bone turned about a line through itself (in the world)
+  const q = new THREE.Quaternion().setFromAxisAngle(axis, angle), wq = b.getWorldQuaternion(new THREE.Quaternion()), pq = b.parent.getWorldQuaternion(new THREE.Quaternion());
+  b.quaternion.copy(pq.invert().multiply(q).multiply(wq)); b.updateWorldMatrix(false, true);
+}
+function facePalm(fore, hand, local, want) {
+  fore.updateWorldMatrix(true, true); const f = wpos(hand).sub(wpos(fore)).normalize(), flat = (v) => v.clone().sub(f.clone().multiplyScalar(v.dot(f)));
+  const now = flat(local.clone().applyQuaternion(hand.getWorldQuaternion(new THREE.Quaternion()))), to = flat(new THREE.Vector3(...want));
+  if (now.length() < 0.2 || to.length() < 0.2) return;                         // (asked to face along the arm itself: nothing to turn)
+  now.normalize(); to.normalize(); const ang = Math.atan2(new THREE.Vector3().crossVectors(now, to).dot(f), now.dot(to));
+  turnAbout(fore, f, ang / 2); turnAbout(hand, f, ang / 2);
+}
+
+// LIMBS DO NOT PASS THROUGH EACH OTHER OR THE BODY. Each forearm with its hand, the trunk, the head and the thighs are taken as round
+// rods (their thickness: how far the mesh's own points lie from each bone, the middle value). After the pose is set, a forearm that
+// lies inside another rod is pushed out along the shortest way between them - two forearms half each - a little at a time until
+// nothing overlaps: arms crossed lie one in front of the other on the chest, hands held together touch and do not merge.
+function rodsOf(m) {
+  const acc = new Map(), v = new THREE.Vector3(), line = new THREE.Line3(), q = new THREE.Vector3();
+  m.traverse((o) => {
+    if (!o.isSkinnedMesh) return; const P = o.geometry.attributes.position, SI = o.geometry.attributes.skinIndex, SW = o.geometry.attributes.skinWeight, bs = o.skeleton.bones;
+    for (let i = 0; i < P.count; i += 2) {
+      let k = 0; for (let j = 1; j < 4; j++) if (SW.getComponent(i, j) > SW.getComponent(i, k)) k = j;
+      const b = bs[SI.getComponent(i, k)], c = b && b.children.find((x) => x.isBone); if (!c) continue;
+      v.fromBufferAttribute(P, i); o.applyBoneTransform(i, v); v.applyMatrix4(o.matrixWorld); line.set(wpos(b), wpos(c)); line.closestPointToPoint(v, true, q);
+      if (!acc.has(b)) acc.set(b, []); acc.get(b).push(q.distanceTo(v));
+    }
+  });
+  const r = new Map(); for (const [b, d] of acc) { d.sort((x, y) => x - y); r.set(b, d[d.length >> 1]); } return r;
+}
+function closest(a0, a1, b0, b1) {           // the nearest points of two segments: [point on a, point on b, how far along a (0-1)]
+  const d1 = a1.clone().sub(a0), d2 = b1.clone().sub(b0), r = a0.clone().sub(b0), A = d1.dot(d1), E = d2.dot(d2), F = d2.dot(r), C = d1.dot(r), B = d1.dot(d2), den = A * E - B * B;
+  let s = den > 1e-9 ? Math.min(1, Math.max(0, (B * F - C * E) / den)) : 0, u = (B * s + F) / E;
+  if (u < 0) { u = 0; s = Math.min(1, Math.max(0, -C / A)); } else if (u > 1) { u = 1; s = Math.min(1, Math.max(0, (B - C) / A)); }
+  return [a0.clone().add(d1.multiplyScalar(s)), b0.clone().add(d2.multiplyScalar(u)), s];
+}
+const SOFT = 0.72;        // a forearm may sink this far into the body's rods before it is pushed (a rod is rounder than a trunk, and a hand rests against a thigh): at 1 a child's hanging arms were pushed out to 45 degrees
+function keepApart(m, bone, radii) {
+  const R = (b, dflt) => radii.get(b) || dflt, sides = [[1, 'Left'], [-1, 'Right']].filter(([, n]) => bone(n + 'ForeArm') && bone(n + 'Hand'));
+  for (let it = 0; it < 80; it++) {
+    m.updateMatrixWorld(true); let hit = false;
+    const body = [];                                     // what a forearm must stay out of: trunk, head, thighs
+    for (const [a, c] of [['Hips', 'Spine'], ['Spine', 'Spine1'], ['Spine1', 'Spine2'], ['Spine2', 'Neck'], ['Neck', 'Head'], ['LeftUpLeg', 'LeftLeg'], ['RightUpLeg', 'RightLeg']]) {
+      const A = bone(a), C = bone(c); if (!A || !C) continue; const p0 = wpos(A), p1 = wpos(C);
+      if (a === 'Neck') p1.add(p1.clone().sub(p0).multiplyScalar(1.6));                                        // (the head: on past the bone's end, as thick as the neck's rod is wide and half again)
+      body.push({ a: p0, e: p1, r: a === 'Neck' ? R(C, R(A, 0.07)) * 1.5 : R(A, 0.1) });
+    }
+    const arms = sides.map(([s, n]) => { const fb = bone(n + 'ForeArm'), hb = bone(n + 'Hand'), p0 = wpos(fb), w = wpos(hb), len = w.distanceTo(p0);
+      return { s, fb, hb, a: p0, w, e: w.clone().add(w.clone().sub(p0).multiplyScalar(0.55)), len, r: R(fb, 0.04) }; });      // (the rod runs on past the wrist: the hand)
+    const push = (arm, n, by, along) => { aimBone(arm.fb, arm.hb, arm.w.clone().add(n.clone().multiplyScalar(by / Math.max(0.35, along * 1.55))).sub(arm.a)); hit = true; };
+    for (const arm of arms) for (const o of body) {
+      const [pa, pb, s] = closest(arm.a, arm.e, o.a, o.e), d = pa.distanceTo(pb), need = (arm.r + o.r) * SOFT;
+      if (d < need) push(arm, d > 1e-4 ? pa.sub(pb).normalize() : new THREE.Vector3(0, 0, 1), need - d + 0.003, s);
+    }
+    if (arms.length === 2) {
+      const [x, y] = arms, [pa, pb, s] = closest(x.a, x.e, y.a, y.e), d = pa.distanceTo(pb), need = (x.r + y.r) * 1.3;        // (a hand is wider than its forearm's rod: held together, two hands still lay half inside each other)
+      if (d < need) {                                    // (two forearms that cross exactly have no shortest way apart: the figure's left one goes in front)
+        const n = d > 1e-3 ? pa.clone().sub(pb).normalize() : new THREE.Vector3(0, 0, x.s);
+        const [, , u] = closest(y.a, y.e, x.a, x.e); push(x, n, (need - d) / 2 + 0.002, s); push(y, n.clone().negate(), (need - d) / 2 + 0.002, u);
+      }
+    }
+    if (!hit) return it;
+  }
+  return 80;
+}
+
+function poseFigure(m, pose) {
+  const bone = (n) => m.getObjectByName(n) || m.getObjectByName('mixamorig' + n) || m.getObjectByName('mixamorig:' + n);
+  m.updateMatrixWorld(true); const radii = rodsOf(m), palms = {};
+  for (const [s, side] of [[1, 'Left'], [-1, 'Right']]) {                     // each palm's facing at rest, in its hand's own frame
+    const fb = bone(side + 'ForeArm'), hb = bone(side + 'Hand'); if (!fb || !hb) continue;
+    const f = wpos(hb).sub(wpos(fb)).normalize(), n = new THREE.Vector3(0, -1, 0); n.sub(f.clone().multiplyScalar(n.dot(f))).normalize();
+    palms[s] = n.applyQuaternion(hb.getWorldQuaternion(new THREE.Quaternion()).invert());
+  }
+  for (const [s, side] of [[1, 'Left'], [-1, 'Right']]) {
+    const arm = (pose.arm || {})[s], leg = (pose.leg || {})[s];
+    if (arm && bone(side + 'Arm')) { aimBone(bone(side + 'Arm'), bone(side + 'ForeArm'), limbDir(arm[0][0], arm[0][1], s)); aimBone(bone(side + 'ForeArm'), bone(side + 'Hand'), limbDir(arm[1][0], arm[1][1], s)); }
+    if (leg && bone(side + 'UpLeg')) {                 // (a pose that says nothing of the legs leaves them as the rig stands; the foot stays as flat as it was)
+      const foot = bone(side + 'Foot'), flat = foot.getWorldQuaternion(new THREE.Quaternion());
+      aimBone(bone(side + 'UpLeg'), bone(side + 'Leg'), limbDir(leg[0][0], leg[0][1], s)); aimBone(bone(side + 'Leg'), foot, limbDir(leg[1][0], leg[1][1], s));
+      foot.quaternion.copy(foot.parent.getWorldQuaternion(new THREE.Quaternion()).invert().multiply(flat)); foot.updateWorldMatrix(false, true);
+    }
+  }
+  const rounds = keepApart(m, bone, radii);
+  for (const [s, side] of [[1, 'Left'], [-1, 'Right']]) {
+    const want = (pose.palm || {})[s]; if (want && PALM[want] && palms[s]) facePalm(bone(side + 'ForeArm'), bone(side + 'Hand'), palms[s], PALM[want](s));
+  }
+  return rounds;
+}
+function bakeFigure(m) {                     // the rig as it stands now, as plain meshes: its shadow, its heights and its box are then a prop's
+  m.updateMatrixWorld(true); const out = new THREE.Group(), v = new THREE.Vector3();
+  m.traverse((o) => {
+    if (!o.isMesh) return;
+    const g = o.geometry.clone(), P = g.attributes.position;
+    for (let i = 0; i < P.count; i++) { v.fromBufferAttribute(o.geometry.attributes.position, i); if (o.isSkinnedMesh) o.applyBoneTransform(i, v); v.applyMatrix4(o.matrixWorld); P.setXYZ(i, v.x, v.y, v.z); }
+    for (const k of Object.keys(g.attributes)) if (!['position', 'uv'].includes(k)) g.deleteAttribute(k);
+    g.computeVertexNormals(); g.computeBoundingBox(); g.computeBoundingSphere();          // (its box anew: the copy carried the rig's own, and a raised hand was cut off by the picture's edge)
+    const s = Array.isArray(o.material) ? o.material[0] : o.material;
+    out.add(new THREE.Mesh(g, new THREE.MeshToonMaterial({ map: s.map || null, color: s.map ? 0xffffff : (s.color || 0xffffff), gradientMap: ramp })));
+  });
+  return out;
+}
+function restBox(m) {                       // the rig's box as it stands, from its points - as bakeFigure's copy has them (32-bit), without the copy
+  m.updateMatrixWorld(true); const box = new THREE.Box3(), v = new THREE.Vector3(), f = Math.fround;
+  m.traverse((o) => {
+    if (!o.isMesh) return; const P = o.geometry.attributes.position;
+    for (let i = 0; i < P.count; i++) { v.fromBufferAttribute(P, i); if (o.isSkinnedMesh) o.applyBoneTransform(i, v); v.applyMatrix4(o.matrixWorld); box.expandByPoint(v.set(f(v.x), f(v.y), f(v.z))); }
+  });
+  return box;
+}
+// THE POSED FIGURE IS MADE ONCE. setup() runs for every facing (and again after a pass of the low blocks), and each time the GLB was loaded,
+// baked whole only for its box at rest, posed and baked again - the same figure, only turned another way. Kept by what makes it.
+const FIGURES = new Map();
+async function figure(spec) {
+  const { glb, yaw = 0, figure: f } = spec.model, H = spec.model.size[2], key = JSON.stringify([glb, f.pose || {}, f.build || 1, H]);
+  let made = FIGURES.get(key);
+  if (!made) {
+    const g = await new GLTFLoader().loadAsync(glb), m = g.scene; m.updateMatrixWorld(true);
+    const rest = restBox(m);                                                       // its height and its middle as it stands at rest: a raised arm does not make it shorter
+    const rounds = poseFigure(m, f.pose || {}), posed = bakeFigure(m), w = f.build || 1;      // (how many rounds of pushing apart the pose took; 80: it did not come free)
+    const k = H / (rest.max.y - rest.min.y), cx = (rest.min.x + rest.max.x) / 2, cz = (rest.min.z + rest.max.z) / 2, low = new THREE.Box3().setFromObject(posed).min.y;
+    posed.position.set(-cx * k * w, -low * k, -cz * k * w); posed.scale.set(k * w, k, k * w);       // ("build": wider or narrower, the same height)
+    FIGURES.set(key, made = { posed, rounds });
+  }
+  window.figureRounds = made.rounds;
+  const turn = new THREE.Group(); turn.add(made.posed); turn.rotation.y = yaw * Math.PI / 180; return turn;
+}
+
+let modelFoot = null;          // the footprint a model of its own shape covers, metres [W, D]
+async function model(spec) {
+  modelFoot = null;
+  if (spec.model.figure) return figure(spec);
+  const { glb, yaw = 0 } = spec.model; const [W, D, H] = spec.model.size;
+  const g = await new GLTFLoader().loadAsync(glb); const m = g.scene;
+  m.traverse((o) => { if (o.isMesh) { const s = Array.isArray(o.material) ? o.material[0] : o.material;
+    o.material = new THREE.MeshToonMaterial({ map: s.map || null, color: s.map ? 0xffffff : (s.color || 0xffffff), gradientMap: ramp }); } });
+  const turn = new THREE.Group(); turn.add(m); turn.rotation.y = yaw * Math.PI / 180; turn.updateMatrixWorld(true);
+  const box = new THREE.Box3().setFromObject(turn); const e = box.getSize(new THREE.Vector3());
+  const fit = new THREE.Group(); fit.add(turn);
+  // THE MODEL KEEPS ITS OWN PROPORTIONS (the user: "the shape is what matters"): one scale, by its height, and the footprint is what the model then covers.
+  // (Pressed into the blocks' box axis by axis - the other way, and how it was - a cart modelled longer than the blocks guessed came
+  // out squeezed: its wheels narrow, its roof short. The blocks say how TALL the thing is; the model knows its own shape.)
+  if (spec.model.shape !== 'box') {          // (the default. "shape": "box" presses the model into the blocks' box, for a spec whose tiles were planned by the blocks)
+    const k = H / e.y; fit.scale.set(k, k, k); fit.position.set(-(box.min.x + box.max.x) / 2 * k, -box.min.y * k, -(box.min.z + box.max.z) / 2 * k);
+    modelFoot = [e.z * k, e.x * k]; return fit;
+  }
+  fit.scale.set(D / e.x, H / e.y, W / e.z);                                // model x ← game y (D), model z ← game x (W)
+  fit.position.set(-(box.min.x + box.max.x) / 2 * D / e.x, -box.min.y * H / e.y, -(box.min.z + box.max.z) / 2 * W / e.z);
+  return fit;
+}
+
+// the canvas fitted round the prop and its shadow at `pxm` px per metre (camera space: u = world x, v = y·cos − z·sin)
+function frame(pxm, pad = 0.12) {
+  prop.updateMatrixWorld(true); const box = new THREE.Box3().setFromObject(prop);
+  let u0 = Infinity, u1 = -Infinity, v0 = Infinity, v1 = -Infinity;
+  for (const x of [box.min.x, box.max.x]) for (const y of [box.min.y, box.max.y]) for (const z of [box.min.z, box.max.z]) {
+    for (const [px, py, pz] of [[x, y, z], [x + SHADOW[0] * y, 0, z + SHADOW[1] * y]]) {
+      const u = px, v = py * Math.cos(PITCH) - pz * Math.sin(PITCH);
+      u0 = Math.min(u0, u); u1 = Math.max(u1, u); v0 = Math.min(v0, v); v1 = Math.max(v1, v);
+    }
+  }
+  const w = Math.ceil((u1 - u0 + 2 * pad) * pxm), h = Math.ceil((v1 - v0 + 2 * pad) * pxm);
+  renderer.setSize(w, h);
+  cam.left = u0 - pad; cam.right = cam.left + w / pxm; cam.top = v1 + pad; cam.bottom = cam.top - h / pxm; cam.updateProjectionMatrix();
+  size = [w, h];
+}
+
+window.setup = async (spec) => {
+  if (prop) scene.remove(prop);
+  const c = spec.camera || {}; PITCH = (c.pitch ?? 30) * Math.PI / 180; YAW = c.yaw ?? 45; aim();
+  const side = spec.light === 'left' ? -1 : 1; SHADOW = [-0.42 * side, -0.78]; sun.position.set(2 * side, 4, 3);
+  const [W, D] = spec.footprint; foot = [W, D];
+  prop = new THREE.Group();
+  if (spec.model) { prop.add(await model(spec)); if (modelFoot) foot = modelFoot.slice(); }
+  for (const b of spec.blocks || []) prop.add(block(b, W, D));
+  prop.rotation.y = YAW * Math.PI / 180; scene.add(prop);
+  if (!spec.keepFrame) frame(spec.px_per_m || 256);           // keepFrame: the same canvas as the last setup (a part of the same prop)
+  return { size, foot: spec.model && modelFoot ? foot : null };
+};
+const draw = async () => { if (renderer.compileAsync) await renderer.compileAsync(scene, cam); renderer.render(scene, cam); renderer.render(scene, cam); };
+window.shot = async () => { await draw(); return renderer.domElement.toDataURL('image/png'); };
+// the prop's shadow on the ground, solid black alone: every point (x, y, z) pressed to (x + dx·y, 0, z + dz·y)
+window.shadowShot = async () => {
+  const P = new THREE.Matrix4().set(1, SHADOW[0], 0, 0, 0, 0, 0, 0.001, 0, SHADOW[1], 1, 0, 0, 0, 0, 1);
+  const wrap = new THREE.Group(); wrap.matrixAutoUpdate = false; wrap.matrix.copy(P);
+  const ghost = prop.clone(true); const black = new THREE.MeshBasicMaterial({ color: 0x000000, side: THREE.DoubleSide });
+  ghost.traverse((o) => { if (o.isMesh) o.material = black; if (o.isLineSegments) o.visible = false; });
+  wrap.add(ghost); scene.add(wrap); prop.visible = false;
+  await draw(); const url = renderer.domElement.toDataURL('image/png');
+  scene.remove(wrap); prop.visible = true; return url;
+};
+// the shadow of only what lies under `top` m - a figure's feet, where it stands: the prop's triangles that are wholly under it, pressed
+// to the ground like shadowShot's (a figure made from a rig has no blocks to cut off at that height)
+window.contactShot = async (top) => {
+  prop.updateMatrixWorld(true); const grp = new THREE.Group(), black = new THREE.MeshBasicMaterial({ color: 0x000000, side: THREE.DoubleSide }), v = [new THREE.Vector3(), new THREE.Vector3(), new THREE.Vector3()];
+  prop.traverse((o) => {
+    if (!o.isMesh) return; const P = o.geometry.attributes.position, I = o.geometry.index, n = I ? I.count : P.count, out = [];
+    for (let i = 0; i + 2 < n; i += 3) {
+      for (let k = 0; k < 3; k++) v[k].fromBufferAttribute(P, I ? I.getX(i + k) : i + k).applyMatrix4(o.matrixWorld);
+      if (Math.max(v[0].y, v[1].y, v[2].y) <= top) for (const q of v) out.push(q.x, q.y, q.z);
+    }
+    if (out.length) { const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(out, 3)); grp.add(new THREE.Mesh(g, black)); }
+  });
+  const wrap = new THREE.Group(); wrap.matrixAutoUpdate = false; wrap.matrix.set(1, SHADOW[0], 0, 0, 0, 0, 0, 0.001, 0, SHADOW[1], 1, 0, 0, 0, 0, 1);
+  wrap.add(grp); scene.add(wrap); prop.visible = false; await draw(); const url = renderer.domElement.toDataURL('image/png'); scene.remove(wrap); prop.visible = true; return url;
+};
+// every pixel's height above the ground (metres, up to `top`) as 16 bits: red the high byte, green the low one; nothing drawn = clear.
+// A point h m up casts its shadow a fixed step (h × the light's offset) away on screen, so this is all a shadow needs.
+window.heightShot = async (top) => {
+  const mat = new THREE.ShaderMaterial({ uniforms: { uTop: { value: top } }, side: THREE.DoubleSide,
+    vertexShader: 'varying float vY; void main() { vec4 w = modelMatrix * vec4(position, 1.0); vY = w.y; gl_Position = projectionMatrix * viewMatrix * w; }',
+    fragmentShader: 'uniform float uTop; varying float vY; void main() { float v = clamp(vY / uTop, 0.0, 1.0) * 65535.0;' +
+      ' gl_FragColor = vec4(floor(v / 256.0) / 255.0, mod(v, 256.0) / 255.0, 0.0, 1.0); }' });
+  const keep = [];
+  prop.traverse((o) => { if (o.isMesh) { keep.push([o, o.material]); o.material = mat; } if (o.isLineSegments) { keep.push([o, null]); o.visible = false; } });
+  await draw(); const url = renderer.domElement.toDataURL('image/png');
+  for (const [o, m] of keep) { if (m) o.material = m; else o.visible = true; }
+  return url;
+};
+// a point in game axes (metres) → canvas px
+window.toCanvas = (x, y, h) => {
+  const [W, D] = foot, mx = -(y - D / 2), mz = x - W / 2, a = YAW * Math.PI / 180, c = Math.cos(a), s = Math.sin(a);
+  const v = new THREE.Vector3(mx * c + mz * s, h, -mx * s + mz * c).project(cam);
+  return [(v.x + 1) / 2 * size[0], (1 - v.y) / 2 * size[1]];
+};
+window.ready = true;
+</script></body></html>

@@ -11,7 +11,7 @@
       "name": "agent-plugin",
       "displayName": "Agent Plugin",
       "source": "./plugins/agent-plugin",
-      "description": "Setup hook (tools for the skills in cloud sessions), the paid-call policy, and the img2threejs skill (copied from img2threejs/img2threejs, synced daily)",
+      "description": "Setup hook (tools for the skills in cloud sessions), the paid-call policy, and the img2threejs and SpriteCast skills (copied from upstream, synced daily)",
       "version": "0.8.0"
     },
     {

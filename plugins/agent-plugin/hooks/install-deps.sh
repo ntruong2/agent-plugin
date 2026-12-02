@@ -10,7 +10,7 @@ rm -f "$STATE/setup.done"
 summary=""
 
 if [ "${NEED_PY:-0}" = 1 ]; then
-  pkgs=(pillow numpy "scipy>=1.11" "resvg-py>=0.5,<0.6")
+  pkgs=(pillow numpy "scipy>=1.11" "resvg-py>=0.5,<0.6" playwright)
   if [ "${CLAUDE_CODE_REMOTE:-}" = "true" ]; then
     python3 -m pip install -q "${pkgs[@]}" || python3 -m pip install -q --break-system-packages "${pkgs[@]}"
   else

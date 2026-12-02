@@ -1,0 +1,10 @@
+{
+ "_": "the pistol's own points, in its model's axes (Tripo's: +z where the barrel points, -y toward the grip's end). muzzle: where the bullet leaves it - marked by the user on its side view (x 120, y 150)",
+ "forward": "+z",
+ "down": "-y",
+ "muzzle": [
+  0.0,
+  0.2625,
+  0.5076
+ ]
+}

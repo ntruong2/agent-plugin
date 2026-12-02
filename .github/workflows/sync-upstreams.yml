@@ -1,6 +1,6 @@
 name: Sync upstream plugins
 
-# Daily: copy the Vite skills from antfu/skills and the img2threejs skill into agent-plugin, pin each GitHub-sourced plugin to the newest
+# Daily: copy the Vite skills from antfu/skills and the img2threejs and SpriteCast skills into agent-plugin, pin each GitHub-sourced plugin to the newest
 # upstream commit that touched its skills, and commit when anything changed. claude.ai picked up
 # pushes made by the repository owner but not those of github-actions[bot], so when the
 # SYNC_PUSH_TOKEN secret (a fine-grained token of the owner with Contents: read and write on this
@@ -39,6 +39,18 @@ jobs:
           rm -rf "$dst/.git" "$dst/.github"
           cp /tmp/img2threejs/LICENSE plugins/agent-plugin/licenses/img2threejs.LICENSE
           git -C /tmp/img2threejs rev-parse HEAD > plugins/agent-plugin/licenses/img2threejs.UPSTREAM_COMMIT
+      - name: Copy the SpriteCast skill into agent-plugin
+        # Only skills/spritecast and the root files are fetched: docs/ and examples/ hold ~180 MB of
+        # GIFs. Its plugin hook only copies API keys from the plugin's settings into the environment;
+        # here the keys come from the environment directly, so the hook is not copied.
+        run: |
+          git clone --depth 1 --filter=blob:none --sparse https://github.com/Sunghwan0112/spritecast.git /tmp/spritecast
+          git -C /tmp/spritecast sparse-checkout set skills/spritecast
+          dst=plugins/agent-plugin/skills/spritecast
+          rm -rf "$dst" && mkdir -p "$dst"
+          cp -a /tmp/spritecast/skills/spritecast/. "$dst/"
+          cp /tmp/spritecast/LICENSE plugins/agent-plugin/licenses/spritecast.LICENSE
+          git -C /tmp/spritecast rev-parse HEAD > plugins/agent-plugin/licenses/spritecast.UPSTREAM_COMMIT
       - name: Pin upstream commits in marketplace.json
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -49,10 +61,10 @@ jobs:
           else
             git checkout -- plugins/vite/UPSTREAM_COMMIT   # upstream moved, but not in the copied skills
           fi
-          if [ -n "$(git status --porcelain --ignored plugins/agent-plugin/skills plugins/agent-plugin/licenses/img2threejs.LICENSE)" ]; then
+          if [ -n "$(git status --porcelain --ignored plugins/agent-plugin/skills plugins/agent-plugin/licenses/*.LICENSE)" ]; then
             flag="$flag --bump agent-plugin"
           else
-            git checkout -- plugins/agent-plugin/licenses/img2threejs.UPSTREAM_COMMIT
+            git checkout -- plugins/agent-plugin/licenses/*.UPSTREAM_COMMIT   # upstreams moved, but not in the copied skills
           fi
           python3 .github/scripts/sync_upstreams.py $flag | tee /tmp/changes.txt
       - name: Commit if changed

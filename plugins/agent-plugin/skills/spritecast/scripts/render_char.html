@@ -1,0 +1,1559 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>SpriteCast character render</title>
+<script type="importmap">{"imports": {"three": "./vendor/three/three.module.js", "three/addons/": "./vendor/three/addons/"}}</script>
+</head><body style="margin:0;background:transparent">
+<script type="module">
+// A rigged, animated character (a GLB with "walk" and "idle" clips - Tripo's rig and retarget) seen by an isometric camera looking
+// `pitch`° down, turned to 8 facings, frames sampled through a clip, the walk kept on the spot. Toon shading in three hard bands, so the
+// drawing over it has clean shapes to follow. The character is scaled to 1 unit tall; the view is VIEW_H units across.
+// Driven by charpipe.py through Playwright: load(url, pitch, light) → frames(clip, dir, n, t0, t1, headUp, shoulderUp, shoulderWide, shadows);
+// with `shadows`, each frame's 3D shadow too (window.shadowShots).
+import * as THREE from 'three';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+
+const SIZE = 512, VIEW_H = 1.25;
+let PITCH = 30 * Math.PI / 180;
+const renderer = new THREE.WebGLRenderer({ alpha: true, antialias: true, preserveDrawingBuffer: true });
+renderer.setSize(SIZE, SIZE); renderer.setPixelRatio(1); renderer.setClearColor(0x000000, 0); renderer.outputColorSpace = THREE.SRGBColorSpace;
+document.body.appendChild(renderer.domElement);
+const scene = new THREE.Scene();
+scene.add(new THREE.AmbientLight(0xffffff, 2.3));
+const sun = new THREE.DirectionalLight(0xfff4e8, 1.4); sun.position.set(2, 4, 3); scene.add(sun);
+const cam = new THREE.OrthographicCamera(-VIEW_H / 2, VIEW_H / 2, VIEW_H / 2, -VIEW_H / 2, 0.1, 50);
+const aim = () => { cam.position.set(0, 0.5 + 10 * Math.sin(PITCH), 10 * Math.cos(PITCH)); cam.lookAt(0, 0.5, 0); cam.updateProjectionMatrix(); };
+// a bigger canvas at the same scale (px a unit) and the same middle: room for what a held thing sweeps past the walk's frame
+window.setRes = (r) => { renderer.setPixelRatio(r); return r; };       // more pixels for the same view ("render_px")
+window.setCanvas = (px) => { const h = VIEW_H * px / SIZE; renderer.setSize(px, px); cam.left = -h / 2; cam.right = h / 2; cam.top = h / 2; cam.bottom = -h / 2; cam.updateProjectionMatrix(); return px; };
+aim();
+// facing → turn about the up axis (south: toward the viewer, east: to the right of the screen)
+const FACING = { 'south': 0, 'south-east': 45, 'east': 90, 'north-east': 135, 'north': 180, 'north-west': -135, 'west': -90, 'south-west': -45 };
+// a side view turned toward the viewer ("turn" in the spec): east and west at other angles than square to the camera
+window.setFacing = (o) => { Object.assign(FACING, o); };
+// "floor": a clip that sinks the feet under the ground (a lunge made for longer legs, laid on a child's) is lifted pose by pose until
+// its lowest point stands on the ground - never lowered, so a jump stays a jump. A side view shows the ground as one line, and a boot
+// under it shows (the rain girl's cuts: up to 4% of her height under the walk's line). window.floorLows: each pose's lowest point.
+let FLOOR = false; window.setFloor = (on) => { FLOOR = !!on; }; window.floorLows = [];
+// stick (an action's "air": true): the pose's lowest point is put ON the ground line whichever way it is off - a jump's frames, for a game
+// that moves the sprite itself: her boots are then where the game has her, in the air as on the ground
+// GROUND: where the real ground is under the pose just set, for a trail's pieces (they splash, stop or die there): y = 0 - but a stuck
+// pose was moved down by as much as it was up, and the ground with it: -lo. (At 0, the jump cut's water burst on an invisible floor at
+// her boots, in mid-air.) Not raised for a pose the clip sank into the ground: that is the clip's fault, the ground stays where it is
+let GROUND = 0;
+const onFloor = (keep = false, stick = false) => { root.position.y = 0; root.updateMatrixWorld(true); GROUND = 0;
+  if (!keep && !stick && !FLOOR) return;          // (nothing to measure or move: a trail's path poses the body 200 times, and skinning every vertex on the CPU each time was for nothing)
+  const lo = meshBox().min.y; if (keep) window.floorLows.push(+lo.toFixed(4));
+  if (stick || (FLOOR && lo < 0)) { root.position.y = -lo; root.updateMatrixWorld(true); }
+  if (stick) GROUND = Math.min(0, -lo); };
+// does anything drawn touch the picture's edge? (a figure, or a trail, cut by the canvas: charpipe.py says so) - the four borders read
+// back from the drawing buffer; decoding every 4096 px picture again in Python for it took longer than rendering it
+function edgeHit() {
+  const gl = renderer.getContext(), w = gl.drawingBufferWidth, h = gl.drawingBufferHeight, buf = new Uint8Array(4 * Math.max(w, h));
+  const any = (x, y, cw, ch) => { gl.readPixels(x, y, cw, ch, gl.RGBA, gl.UNSIGNED_BYTE, buf); for (let i = 3; i < 4 * cw * ch; i += 4) if (buf[i]) return true; return false; };
+  return any(0, 0, w, 1) || any(0, h - 1, w, 1) || any(0, 0, 1, h) || any(w - 1, 0, 1, h);
+}
+let root, mixer, clips = [], hips = null; const bones = {};
+
+// the whole body pressed flat onto the ground along the light: a point h up lands (dx·h, dz·h) away on the floor (the game's light,
+// the same as render.html's SHADOW for props) - the 3D figure's own shadow, frame by frame, with the feet touching it
+let SHADOW = [-0.42, -0.78];
+const SH_U = { value: new THREE.Vector2(SHADOW[0], SHADOW[1]) };          // (the way a point's shadow goes for each metre it is up: set per pass)
+function flatMaterial() {
+  const m = new THREE.MeshBasicMaterial({ color: 0x000000, side: THREE.DoubleSide });
+  m.onBeforeCompile = (sh) => {
+    sh.uniforms.uSh = SH_U;
+    sh.vertexShader = 'uniform vec2 uSh;\n' + sh.vertexShader.replace('#include <project_vertex>',
+      `vec4 wp = modelMatrix * vec4(transformed, 1.0); float hy = wp.y; wp.x += uSh.x * hy; wp.z += uSh.y * hy; wp.y = 0.0;
+  vec4 mvPosition = viewMatrix * wp; gl_Position = projectionMatrix * mvPosition;`);
+  };
+  return m;
+}
+// THE SHADOW, AS LIGHT FALLS: the light on the ground is the sun's part and the sky's, each as much as the body leaves open (the same
+// as a prop's baked shadow - propshade.py): the body is pressed flat along 16 directions across the sun's own disc (0.27 degrees: a
+// sharp edge) and 48 across the sky from 20 degrees up (more of its light from high up), and what each hides is added up. So the
+// shadow is deep where the feet stand and under the body, and pale out where only a hand or the head stood in the way of some sky.
+// -> a picture whose alpha is the share of the light taken, 0-1. window.shadowFlat = true: the one hard shape, as before.
+let SUN_PART = 0.65, SKY_PART = 0.35, SUN_DISC = 0.27 * Math.PI / 180;
+// A BIGGER LIGHT ("sun_disc": the sun's RADIUS in degrees - half its width; the real sun is 0.27 of a degree in radius): the sun's disc made wider, the shadow spreading the further it falls from what casts it - sharp
+// at the feet, soft at the head's end (the user: "render the mannequin's shadow with a bigger light, and use that"). 0.27 is the real sun's
+window.setSunDisc = (deg) => { SUN_DISC = (deg || 0.27) * Math.PI / 180; return deg; };
+function lightDirs() {
+  const g = (n) => Array.from({ length: n }, (_, i) => [Math.sqrt((i + 0.5) / n), i * Math.PI * (3 - Math.sqrt(5))]);
+  const s = new THREE.Vector3(-SHADOW[0], 1, -SHADOW[1]).normalize(), a = new THREE.Vector3().crossVectors(s, new THREE.Vector3(0, 0, 1)).normalize(), b = new THREE.Vector3().crossVectors(s, a);
+  const out = [];
+  const NS = SUN_DISC > 1.5 * Math.PI / 180 ? 64 : 16;          // (a wide sun: more points across it - 16 left stripes in a 6-degree shadow)
+  for (const [r, t] of g(NS)) { const k = r * Math.tan(SUN_DISC), d = s.clone().addScaledVector(a, k * Math.cos(t)).addScaledVector(b, k * Math.sin(t)); out.push([-d.x / d.y, -d.z / d.y, SUN_PART / NS]); }
+  const sky = g(48).map(([r, t]) => { const el = 20 * Math.PI / 180 + (Math.PI / 2 - 20 * Math.PI / 180) * (1 - r * r); return [Math.cos(el) * Math.cos(t), Math.sin(el), Math.cos(el) * Math.sin(t), Math.sin(el)]; });
+  const W = sky.reduce((q, d) => q + d[3], 0);
+  for (const [x, y, z, w] of sky) out.push([-x / y, -z / y, SKY_PART * w / W]);
+  return out;
+}
+function shadowShot() {          // (the pose as it stands now -> its shadow's picture; the body's own materials put back after)
+  root.traverse((o) => { if (o.isMesh) o.material = o.userData.flat; });
+  let url;
+  if (window.shadowFlat) { SH_U.value.set(SHADOW[0], SHADOW[1]); renderer.render(scene, cam); url = renderer.domElement.toDataURL('image/png'); }
+  else {
+    const gl = renderer.getContext(), w = renderer.domElement.width, h = renderer.domElement.height, acc = new Float32Array(w * h), buf = new Uint8Array(w * h * 4);
+    for (const [dx, dz, wt] of lightDirs()) {
+      SH_U.value.set(dx, dz); renderer.render(scene, cam); gl.readPixels(0, 0, w, h, gl.RGBA, gl.UNSIGNED_BYTE, buf);
+      for (let i = 0; i < w * h; i++) if (buf[i * 4 + 3]) acc[i] += wt * buf[i * 4 + 3] / 255;
+    }
+    SH_U.value.set(SHADOW[0], SHADOW[1]);
+    const c = document.createElement('canvas'); c.width = w; c.height = h; const g = c.getContext('2d'), im = g.createImageData(w, h);
+    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) im.data[((h - 1 - y) * w + x) * 4 + 3] = Math.round(255 * Math.min(1, acc[y * w + x]));          // (read bottom row first)
+    g.putImageData(im, 0, 0); url = c.toDataURL('image/png');
+  }
+  root.traverse((o) => { if (o.isMesh) o.material = o.userData.toon; });
+  return url;
+}
+
+window.load = async (url, pitch = 30, light = 'right') => {
+  if (light === 'left') SHADOW = [0.42, -0.78];
+  PITCH = pitch * Math.PI / 180; aim();
+  const g = await new GLTFLoader().loadAsync(url);
+  root = new THREE.Group(); scene.add(root); const m = g.scene; root.add(m);
+  const box = new THREE.Box3().setFromObject(m); const h = box.max.y - box.min.y;
+  m.scale.setScalar(1 / h); const b2 = new THREE.Box3().setFromObject(m);
+  m.position.set(-(b2.min.x + b2.max.x) / 2, -b2.min.y, -(b2.min.z + b2.max.z) / 2);
+  const steps = new Uint8Array([90, 170, 255]);
+  const ramp = new THREE.DataTexture(steps, 3, 1, THREE.RedFormat); ramp.minFilter = ramp.magFilter = THREE.NearestFilter; ramp.needsUpdate = true;
+  m.traverse((o) => {
+    if (o.isMesh) {
+      const s = Array.isArray(o.material) ? o.material[0] : o.material;
+      o.material = new THREE.MeshToonMaterial({ map: s.map || null, color: s.map ? 0xffffff : (s.color || 0xffffff), gradientMap: ramp });
+      o.userData.toon = o.material; o.userData.flat = flatMaterial();
+      o.frustumCulled = false;
+    }
+    if (o.isBone) { bones[o.name.replace(/^mixamorig:?/i, '')] = o; o.userData.restPos = o.position.clone(); o.userData.restQ = o.quaternion.clone(); if (!hips && /hip|pelvis/i.test(o.name)) hips = o; }
+  });
+  mixer = new THREE.AnimationMixer(m); clips = g.animations;
+  // which way the head and the chest face, frame by frame (window.headShots): the model's forward (+z at rest) kept in each bone's own axes
+  root.updateMatrixWorld(true);
+  for (const k of ['Head', 'Spine2', 'Spine1', 'Spine']) { const b = bones[k]; if (b) { b.userData.restInv = b.getWorldQuaternion(new THREE.Quaternion()).invert(); b.userData.fwd = new THREE.Vector3(0, 0, 1).applyQuaternion(b.userData.restInv); } }
+  return { clips: clips.map((c) => ({ name: c.name, duration: c.duration })), height: h, footY: 0.5 + 0.5 * Math.cos(PITCH) / VIEW_H };
+};
+
+// the head and the chest against the camera in the pose as it stands: face/chest 1 = straight at the viewer, 0 = side on, -1 = away
+// (the back of the head, the back of the body); up = how far the face points up (-1 = straight down: bowed)
+// TOES NOT TURNED OUT PAST `deg` ("feet_out" in the spec - the user: from the front her feet were odd): Mixamo's turn ends with the toes 50-60
+// degrees out each way, a duck's stance that the held wave kept. Each leg whose toes point further than that from the middle of the two is
+// turned about the line from its hip to its ankle - the ankle stays where it is, the knee and the foot turn with it
+// (`skip`: the clips left as they are - the walk: its heel and toe rolling on the ground are the step, not a stance to set flat)
+let FEET_OUT = null, FEET_SKIP = new Set(['walk']);
+window.setFeetOut = (deg, skip) => { FEET_OUT = deg === undefined ? null : deg; if (skip) FEET_SKIP = new Set(skip); };
+function toesIn() {
+  if (FEET_OUT === null || !root) return;
+  const V = THREE.Vector3, Q = THREE.Quaternion;
+  const yawOf = (s) => { const f = bones[s + 'Foot'], t = bones[s + 'ToeBase']; if (!f || !t) return null; const a = f.getWorldPosition(new V()), b = t.getWorldPosition(new V()); return Math.atan2(b.x - a.x, b.z - a.z); };
+  root.updateMatrixWorld(true);
+  const yl = yawOf('Left'), yr = yawOf('Right'); if (yl === null || yr === null) return;
+  // (standing only: both feet down - a walk's foot swinging through, turned as it lifts, is left as the clip has it)
+  if (Math.abs(bones.LeftFoot.getWorldPosition(new V()).y - bones.RightFoot.getWorldPosition(new V()).y) > 0.03 * (window.figureH || 1)) return;
+  const mid = Math.atan2(Math.sin(yl) + Math.sin(yr), Math.cos(yl) + Math.cos(yr)), lim = FEET_OUT * Math.PI / 180, want = {};
+  for (const [s, y] of [['Left', yl], ['Right', yr]]) { const dv = Math.atan2(Math.sin(y - mid), Math.cos(y - mid)); want[s] = mid + Math.sign(dv) * Math.min(Math.abs(dv), lim); }
+  // THE KNEE OVER THE TOES (the user: from the front her legs made an X - the legs turned whole to bring the toes in had turned the knees in
+  // past them): each leg turned about the line from its hip to its ankle - the ankle stays - until its knee bends toward where its toes point
+  for (const s of ['Left', 'Right']) {
+    const ul = bones[s + 'UpLeg'], kn = bones[s + 'Leg'], f = bones[s + 'Foot']; if (!ul || !kn || !f) continue;
+    root.updateMatrixWorld(true);
+    const h = ul.getWorldPosition(new V()), a = f.getWorldPosition(new V()), k = kn.getWorldPosition(new V()), ax = h.clone().sub(a).normalize();
+    const off = k.clone().sub(a); off.sub(ax.clone().multiplyScalar(off.dot(ax)));                   // the knee off the hip-ankle line
+    if (off.length() < 1e-4) continue;                                                              // (a straight leg: no way it bends)
+    const dir = new V(Math.sin(want[s]), 0, Math.cos(want[s])); dir.sub(ax.clone().multiplyScalar(dir.dot(ax)));
+    if (dir.length() < 1e-4) continue;
+    off.normalize(); dir.normalize(); const ang = Math.atan2(ax.dot(off.clone().cross(dir)), off.dot(dir));
+    const turn = new Q().setFromAxisAngle(ax, ang), wq = ul.getWorldQuaternion(new Q()), pq = ul.parent.getWorldQuaternion(new Q()).invert();
+    ul.quaternion.copy(pq.multiply(turn.multiply(wq))); ul.updateMatrixWorld(true);
+  }
+  root.updateMatrixWorld(true);
+  // SOLES FLAT ON THE GROUND (the user: "the sole must be parallel to the floor" - turning the leg about its slanted hip-ankle line rolled the
+  // shoe onto its edge): each foot set to its rest turn - the rig's own standing pose, the sole flat - turned only about the up axis, to
+  // the way chosen above for its toes; the toes as at rest
+  const R = restFeet(); if (!R) return;
+  const rq = root.getWorldQuaternion(new Q()), upY = new V(0, 1, 0);
+  for (const s of ['Left', 'Right']) {
+    const f = bones[s + 'Foot'], toe = bones[s + 'ToeBase']; if (!f) continue;
+    const restW = rq.clone().multiply(R[s].q), rv = R[s].v.clone().applyQuaternion(rq), ry = Math.atan2(rv.x, rv.z);
+    const w = new Q().setFromAxisAngle(upY, want[s] - ry).multiply(restW);
+    f.quaternion.copy(f.parent.getWorldQuaternion(new Q()).invert().multiply(w)); if (toe && toe.userData.restQ) toe.quaternion.copy(toe.userData.restQ);
+    f.updateMatrixWorld(true);
+  }
+  root.updateMatrixWorld(true);
+}
+// each foot's turn in the rig's rest pose against the root, and its toes' way (the rest pose stands on flat soles) - measured once a model
+let _restFeet = null;
+function restFeet() {
+  if (_restFeet && _restFeet.root === root) return _restFeet;
+  const V = THREE.Vector3, Q = THREE.Quaternion, all = []; root.traverse((o) => { if (o.isBone && o.userData.restQ) all.push([o, o.quaternion.clone(), o.position.clone()]); });
+  const rpos = root.position.clone(), rrot = root.rotation.clone();
+  for (const [b] of all) { b.quaternion.copy(b.userData.restQ); if (b.userData.restPos) b.position.copy(b.userData.restPos); }
+  root.updateMatrixWorld(true); const rqi = root.getWorldQuaternion(new Q()).invert(), out = { root };
+  for (const s of ['Left', 'Right']) {
+    const f = bones[s + 'Foot'], toe = bones[s + 'ToeBase']; if (!f || !toe) return null;
+    out[s] = { q: rqi.clone().multiply(f.getWorldQuaternion(new Q())), v: toe.getWorldPosition(new V()).sub(f.getWorldPosition(new V())).applyQuaternion(rqi) };
+  }
+  for (const [b, q, p] of all) { b.quaternion.copy(q); b.position.copy(p); }
+  root.position.copy(rpos); root.rotation.copy(rrot); root.updateMatrixWorld(true);
+  return (_restFeet = out);
+}
+function headView() {
+  const tc = new THREE.Vector3(0, Math.sin(PITCH), Math.cos(PITCH));
+  const v = (k) => { const b = bones[k]; return b && b.userData.fwd ? b.userData.fwd.clone().applyQuaternion(b.getWorldQuaternion(new THREE.Quaternion())).normalize() : null; };
+  const h = v('Head'), c = v('Spine2') || v('Spine1') || v('Spine');
+  // (yaw: which way the head is turned from the camera about the up axis, degrees - + to the picture's right; chest_yaw the chest's)
+  const yw = (v) => v ? +(Math.atan2(v.x, v.z) * 180 / Math.PI).toFixed(1) : null;
+  return h ? { face: +h.dot(tc).toFixed(3), up: +h.y.toFixed(3), chest: c ? +c.dot(tc).toFixed(3) : null, chest_up: c ? +c.y.toFixed(3) : null, yaw: yw(h), chest_yaw: yw(c) } : null;
+}
+// tilt the head (and a little of the neck) up by `deg`, about the character's right axis (a rig's walk looks down a little)
+function headUp(deg) {
+  if (!deg) return;
+  const right = new THREE.Vector3(-1, 0, 0).applyQuaternion(root.getWorldQuaternion(new THREE.Quaternion()));
+  for (const [k, part] of [['neck', 0.4], ['Neck', 0.4], ['Head', 0.6]]) {
+    const b = bones[k]; if (!b) continue;
+    b.parent.updateWorldMatrix(true, false);
+    const axis = right.clone().applyQuaternion(b.parent.getWorldQuaternion(new THREE.Quaternion()).invert()).normalize();
+    b.quaternion.premultiply(new THREE.Quaternion().setFromAxisAngle(axis, part * deg * Math.PI / 180));
+  }
+}
+
+// square the shoulders: each collar bone turned up by `up`° about the forward axis and the upper arm back by as much (so the arm still
+// hangs as the clip has it), the collar and arm bones set `wide`× further out. A rig built from a design often slopes from the neck;
+// the angle does most of the work (it also carries the arms out, which widens the silhouette), `wide` only a little.
+// HIP_WIDE: the hips made wider (or narrower) as the shoulders are by `wide` - the thighs' roots moved out from the middle (the user: the girl mannequin is
+// the boy's with the shoulders narrower and the hips a little wider)
+let HIP_WIDE = 1; window.setHips = (w) => { HIP_WIDE = w || 1; };
+function shoulders(up, wide) {
+  for (const k of ['LeftShoulder', 'RightShoulder', 'LeftArm', 'RightArm']) {
+    const b = bones[k]; if (!b || !b.userData.restPos) continue; b.position.x = b.userData.restPos.x * wide;
+  }
+  for (const k of ['LeftUpLeg', 'RightUpLeg']) { const b = bones[k]; if (b && b.userData.restPos) b.position.x = b.userData.restPos.x * HIP_WIDE; }
+  if (!up) return;
+  root.updateMatrixWorld(true);
+  const fwd = new THREE.Vector3(0, 0, 1).applyQuaternion(root.getWorldQuaternion(new THREE.Quaternion()));
+  const turn = (k, deg) => {
+    const b = bones[k]; if (!b) return; b.parent.updateWorldMatrix(true, false);
+    const axis = fwd.clone().applyQuaternion(b.parent.getWorldQuaternion(new THREE.Quaternion()).invert()).normalize();
+    b.quaternion.premultiply(new THREE.Quaternion().setFromAxisAngle(axis, deg * Math.PI / 180));
+  };
+  for (const [k, s] of [['Left', 1], ['Right', -1]]) { turn(`${k}Shoulder`, s * up); root.updateMatrixWorld(true); turn(`${k}Arm`, -s * up); }
+}
+
+const isHeld = (o) => { let p = o; while (p) { if (p === held) return true; p = p.parent; } return false; };
+// THE EFFECT OF A SWING ("trail" in an action): what the held thing leaves in the air - a sprite of its own that the game lays over the
+// body at the same frame number, so nothing is drawn again for it and it can be left out. Three parts, each reusable for any character:
+//   the PATH    the rig knows where the held thing's far end is at every moment: it is read 200 times through the action
+//   the BAND    a ribbon along the last stretch of that path (plain, wind, water, fire - or none)
+//   the PIECES  small pictures (drops, flames, leaves ...: a strip of cells in skills/spritecast/effects/, or the user's own) let go
+//               along the path where it is fast. Each is born once and then flies on - carried a little by the swing, flung outward,
+//               falling or rising, turning - so a drop in one frame is the same drop, further on, in the next.
+// Figure heights and seconds throughout. charpipe.py reads the style (effects.json) and hands it here with the pictures as data URLs.
+const HIDE = new THREE.MeshBasicMaterial({ colorWrite: false });      // drawn into the depth only: it hides the effect behind it
+let FX = null; const fxTex = {};
+window.setTrail = async (cfg) => {
+  FX = cfg || null; if (!FX) return false;
+  for (const p of FX.pieces || []) {
+    if (p.blob) continue;
+    const key = p.image + ':' + p.cells; p.key = key; if (fxTex[key]) continue;
+    const t = await new THREE.TextureLoader().loadAsync(p.data); t.colorSpace = THREE.SRGBColorSpace;
+    if (FX.pixel) { t.magFilter = THREE.NearestFilter; t.minFilter = THREE.NearestFilter; t.generateMipmaps = false; }
+    fxTex[key] = Array.from({ length: p.cells }, (_, i) => { const c = t.clone(); c.repeat.set(1 / p.cells, 1); c.offset.set(i / p.cells, 0); c.needsUpdate = true; return c; });
+  }
+  for (const F of [FX.flash, FX.glow].filter((x) => x && x.data)) {          // (a muzzle's flash and its glint: strips of cells, shown at the far end)
+    const key = F.image + ':' + F.cells; F.key = key; if (fxTex[key]) continue;
+    const t = await new THREE.TextureLoader().loadAsync(F.data); t.colorSpace = THREE.SRGBColorSpace;
+    fxTex[key] = Array.from({ length: F.cells }, (_, i) => { const c = t.clone(); c.repeat.set(1 / F.cells, 1); c.offset.set(i / F.cells, 0); c.needsUpdate = true; return c; });
+  }
+  if (FX.band_data && !FX.bandTex) { FX.bandTex = await new THREE.TextureLoader().loadAsync(FX.band_data); FX.bandTex.colorSpace = THREE.SRGBColorSpace; }
+  return true;
+};
+const lcg = (seed) => { let x = seed >>> 0; return () => { x = (x * 1664525 + 1013904223) >>> 0; return x / 4294967296; }; };
+const pick = (v, r) => Array.isArray(v) ? v[0] + (v[1] - v[0]) * r() : v;
+function fxPath(pose, t0, t1, o) {
+  let thing = null; held.traverse((x) => { if (!thing && x.userData.reach) thing = x; });
+  if (!thing) {          // a thing with no far end written down (a gun, the user's own model): the corner of its box furthest from the grip
+    thing = held.children[0] || held; thing.updateWorldMatrix(true, true);
+    const inv = thing.matrixWorld.clone().invert(), box = new THREE.Box3(), v = new THREE.Vector3(); let far = null, dMax = 0;
+    thing.traverse((m) => { if (m.isMesh) { m.geometry.computeBoundingBox(); box.union(m.geometry.boundingBox.clone().applyMatrix4(m.matrixWorld).applyMatrix4(inv)); } });
+    if (box.isEmpty()) return null;
+    for (const x of [box.min.x, box.max.x]) for (const y of [box.min.y, box.max.y]) for (const z of [box.min.z, box.max.z]) { const d = v.set(x, y, z).length(); if (d > dMax) { dMax = d; far = v.clone(); } }
+    const c = box.getCenter(new THREE.Vector3()), axis = far.clone().sub(c); axis.set(Math.abs(axis.x) >= Math.abs(axis.y) && Math.abs(axis.x) >= Math.abs(axis.z) ? axis.x : 0, Math.abs(axis.y) > Math.abs(axis.x) && Math.abs(axis.y) >= Math.abs(axis.z) ? axis.y : 0, Math.abs(axis.z) > Math.abs(axis.x) && Math.abs(axis.z) > Math.abs(axis.y) ? axis.z : 0);
+    thing.userData.reach = { tip: c.clone().add(axis).toArray(), base: [0, 0, 0] };      // along its longest side, from the grip to its far end
+  }
+  const L = thing.userData.reach, K = 200, T = [], tip = [], low = [], ground = [], a = new THREE.Vector3(...L.tip), b = a.clone().lerp(new THREE.Vector3(...L.base), o.width || 0.6);
+  for (let k = 0; k <= K; k++) { const tt = t0 + (t1 - t0) * k / K; pose(tt); thing.updateWorldMatrix(true, false); T.push(tt); tip.push(thing.localToWorld(a.clone())); low.push(thing.localToWorld(b.clone())); ground.push(GROUND); }
+  // the STROKE: the longest run in which the far end goes at over half its top speed - the swing itself, not the wind-up
+  const sp = [0]; for (let k = 1; k <= K; k++) sp.push(tip[k].distanceTo(tip[k - 1])); const top = Math.max(...sp);
+  let best = [0, 0], run = null, len = 0, bestLen = 0;
+  for (let k = 1; k <= K + 1; k++) {
+    if (k <= K && sp[k] > top * 0.5) { if (run === null) { run = k - 1; len = 0; } len += sp[k]; }
+    else if (run !== null) { if (len > bestLen) { bestLen = len; best = [run, k - 1]; } run = null; }
+  }
+  // ("stroke": [t0, t1] in the trail - the swing's own seconds of the clip, said by hand: a cut laid over a jump goes back up to its wind-up faster than it
+  // cuts, and that return was taken for the stroke - the water came off the wrong end)
+  if (Array.isArray(o.stroke)) { const ix = (s) => Math.max(0, Math.min(K, Math.round((s - t0) / (t1 - t0) * K))); best = [ix(o.stroke[0]), ix(o.stroke[1])]; }
+  return { T, tip, low, ground, dt: (t1 - t0) / K, blade: tip[0].distanceTo(low[0]) / (o.width || 0.6), stroke: best };
+}
+// the ground's height at time t (GROUND as the path's poses had it: 0, or under a pose stuck in the air), kept at the ends past them
+function groundAt(path, t) {
+  const g = path.ground, K = g.length - 1; if (!(path.dt > 0)) return g[0];
+  const x = Math.max(0, Math.min(K, (t - path.T[0]) / path.dt)), i = Math.min(K - 1, Math.floor(x)); return g[i] + (g[i + 1] - g[i]) * (x - i);
+}
+function fxPieces(path, o) {          // every piece of the whole action, born where the far end is fast
+  const out = [];
+  (o.pieces || []).forEach((P, li) => {
+    const r = lcg(7919 * (li + 1)); let owed = 0;
+    if (P.at === 'shot') return;          // (a style's piece for a shot, with no shot said: none)
+    if (Array.isArray(P.at)) {          // AT MOMENTS ("at": seconds of the clip - a shot): "count" of them from the far end, along the way it points ("out") and up ("rise")
+      for (const ta of P.at) { const k = Math.max(0, Math.min(path.T.length - 1, Math.round((ta - path.T[0]) / path.dt))), dir = path.tip[k].clone().sub(path.low[k]).normalize();
+        for (let c = 0; c < (P.count ?? 3); c++) { const rand = new THREE.Vector3(r() - 0.5, r() - 0.5, r() - 0.5).normalize();
+          const v = dir.clone().multiplyScalar(pick(P.out ?? 0.3, r)).add(rand.multiplyScalar(pick(P.jitter ?? 0.1, r))); v.y += pick(P.rise ?? 0, r);
+          out.push({ P, born: ta + pick(P.delay ?? 0, r), at: path.tip[k].clone().addScaledVector(dir, pick(P.ahead ?? 0, r)), v, life: pick(P.life ?? [0.3, 0.6], r), size: pick(P.size ?? [0.03, 0.05], r),
+                     cell: Math.floor(r() * P.cells), rot: r() * Math.PI * 2, spin: (r() - 0.5) * 2 * (P.spin ?? 0), phase: r() * 6.283, tilt: 0, splash: false, sp: [r(), r(), r()] }); } }
+      return;
+    }
+    for (let k = 1; k < path.T.length; k++) {
+      const seg = path.tip[k].clone().sub(path.tip[k - 1]), segLow = path.low[k].clone().sub(path.low[k - 1]), d = seg.length(), speed = d / path.dt;
+      if (speed < (P.min_speed ?? 1.2)) continue;
+      if ((o.when ?? 'stroke') === 'stroke' && (k - 1 < path.stroke[0] || k > path.stroke[1])) continue;      // only the swing itself lets pieces go, not the wind-up
+      owed += d * (P.rate ?? 40);
+      while (owed >= 1) {
+        owed -= 1;
+        const f = r(), sh = r() * (P.spread ?? 0.5), at = path.tip[k - 1].clone().lerp(path.tip[k], f).lerp(path.low[k], sh);
+        const own = seg.clone().lerp(segLow, sh).divideScalar(path.dt), outw = path.tip[k].clone().sub(path.low[k]).normalize();   // how fast THAT point of the held thing moves: the far end fastest
+        const rand = new THREE.Vector3(r() - 0.5, r() - 0.5, r() - 0.5).normalize();
+        const v = own.multiplyScalar(pick(P.carry ?? [0.1, 0.3], r)).add(outw.multiplyScalar(pick(P.out ?? 0, r))).add(rand.multiplyScalar(pick(P.jitter ?? 0.2, r)));
+        v.y += pick(P.rise ?? 0, r);
+        const q = { P, born: path.T[k - 1] + f * path.dt + pick(P.delay ?? 0, r), at, v, life: pick(P.life ?? [0.3, 0.6], r), size: pick(P.size ?? [0.03, 0.05], r), cell: P.blob ? 0 : Math.floor(r() * P.cells),
+                   rot: r() * Math.PI * 2, spin: (r() - 0.5) * 2 * (P.spin ?? 0), phase: r() * 6.283, tilt: (r() - 0.5) * (P.tilt ?? 0), splash: r() < (P.splash ?? 0.5), sp: [r(), r(), r()] };
+        if (P.ground === 'splash') {          // when and where it first meets the ground: there it bursts (a ring on the floor, a few droplets up)
+          const dr_ = P.drag ?? 0, g_ = P.gravity ?? 0;
+          for (let a_ = 0.01; a_ < q.life; a_ += 0.01) { const e_ = dr_ > 0 ? (1 - Math.exp(-dr_ * a_)) / dr_ : a_, y = q.at.y + q.v.y * e_ + 0.5 * g_ * a_ * a_, gy = groundAt(path, q.born + a_);
+            if (y < gy) { q.hit = { a: a_, at: q.at.clone().addScaledVector(q.v, e_).setY(gy) }; break; } }
+        }
+        out.push(q);
+      }
+    }
+  });
+  return out;
+}
+function fxBand(path, t, dtFrame, o, grp) {
+  const style = o.band || 'plain'; if (style === 'none') return;
+  if ((o.when ?? 'stroke') === 'stroke' && (t < path.T[path.stroke[0]] || t > path.T[path.stroke[1]] + (o.span || 1.5) * dtFrame)) return;      // the band too: the swing only
+  let k1 = path.T.findIndex((x) => x > t + 1e-6); k1 = (k1 < 0 ? path.T.length : k1) - 1;
+  const k0 = Math.max((o.when ?? 'stroke') === 'stroke' ? path.stroke[0] : 0, k1 - Math.round((o.span || 1.5) * dtFrame / path.dt));
+  let tip = path.tip.slice(k0, k1 + 1), low = path.low.slice(k0, k1 + 1); if (tip.length < 5) return;
+  // ONE stroke only: going back from now, the band ends where the far end was nearly still or turned round (the top of the wind-up,
+  // before the swing) - kept, that older bit folded into a hook at the band's tail and read as a second umbrella tip in the air
+  const seg = []; for (let j = 1; j < tip.length; j++) seg.push(tip[j].clone().sub(tip[j - 1]));
+  const fast = Math.max(...seg.map((v) => v.length())); let cut = 0;
+  for (let j = seg.length - 1; j >= 1; j--) {
+    const v = seg[j - 1], w = seg[j];
+    if (v.length() < fast * 0.3 || v.clone().normalize().dot(w.clone().normalize()) < 0.6) { cut = j; break; }
+  }
+  if (cut && o.one_stroke !== false) { tip = tip.slice(cut); low = low.slice(cut); }          // ("one_stroke": false - the whole recent arc, turns and all: a combo's cuts turn often, and cut at each turn its band was gone)
+  const N = tip.length - 1; if (N < 3) return;
+  let len = 0; for (let j = 1; j <= N; j++) len += tip[j].distanceTo(tip[j - 1]);
+  if (len < (o.min || 0.25)) return;
+  const peak = o.alpha || 0.85, r = lcg(Math.round(t * 1000) * 2654435761);
+  const C = (h) => new THREE.Color(h), mix = (x, y, f) => x.clone().lerp(y, Math.min(1, Math.max(0, f)));
+  const out_ = (j) => tip[j].clone().sub(low[j]).normalize(), blade = path.blade;
+  // a band between two rows of points; colour(f, edge) → [Color, alpha] for the outer (0) and the inner (1) edge, f: 0 oldest .. 1 newest
+  const band = (outer, inner, colour) => {
+    const pos = [], col = [], idx = [];
+    for (let j = 0; j <= N; j++) {
+      const f = j / N, [c0, a0] = colour(f, 0), [c1, a1] = colour(f, 1);
+      pos.push(outer[j].x, outer[j].y, outer[j].z, inner[j].x, inner[j].y, inner[j].z); col.push(c0.r, c0.g, c0.b, a0, c1.r, c1.g, c1.b, a1);
+      if (j) { const k = 2 * j; idx.push(k - 2, k - 1, k, k - 1, k + 1, k); }
+    }
+    const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute('color', new THREE.Float32BufferAttribute(col, 4)); g.setIndex(idx);
+    const m = new THREE.Mesh(g, new THREE.MeshBasicMaterial({ vertexColors: true, transparent: true, side: THREE.DoubleSide, depthWrite: false, toneMapped: false })); m.frustumCulled = false; grp.add(m);
+  };
+  const along = (s) => tip.map((p, j) => p.clone().lerp(low[j], s));          // a row of points a share `s` of the way from the far end down the band
+  if (style === 'image' && o.bandTex) {          // A PICTURE LAID ALONG THE BAND ("band_image": a slash's streak): its length along the path, its height across,
+    // tinted from "color2" (oldest) to "color" (newest), fading in toward now; the outer edge the far end's path - an anime cut's crescent
+    const outer = along(-0.02), inner = along(o.width_band ?? 0.45), pos = [], col = [], uv = [], idx = [], c1 = C(o.color || '#ffffff'), c0 = C(o.color2 || '#9fd8ff');
+    for (let j = 0; j <= N; j++) { const f = j / N, c = mix(c0, c1, f), al = peak * Math.pow(f, 1.1);
+      pos.push(outer[j].x, outer[j].y, outer[j].z, inner[j].x, inner[j].y, inner[j].z); col.push(c.r, c.g, c.b, al, c.r, c.g, c.b, al); uv.push(f, 1, f, 0);
+      if (j) { const k = 2 * j; idx.push(k - 2, k - 1, k, k - 1, k + 1, k); } }
+    const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute('color', new THREE.Float32BufferAttribute(col, 4)); g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2)); g.setIndex(idx);
+    const m = new THREE.Mesh(g, new THREE.MeshBasicMaterial({ map: o.bandTex, vertexColors: true, transparent: true, side: THREE.DoubleSide, depthWrite: false, toneMapped: false }));
+    m.frustumCulled = false; grp.add(m); return;
+  }
+  if (style === 'wind') {
+    for (const s0 of [0.02, 0.3, 0.58, 0.86]) {
+      const w = 0.035 + r() * 0.03, cut0 = r() * 0.3, c = mix(C(o.color || '#ffffff'), C(o.color2 || '#cfeeff'), r());
+      const outer = along(s0), inner = along(s0 + w).map((p, j) => outer[j].clone().lerp(p, Math.pow(Math.sin(Math.PI * Math.min(1, (j / N) * 1.15)), 0.6)));
+      band(outer, inner, (f) => [c, f < cut0 ? 0 : peak * Math.pow((f - cut0) / (1 - cut0), 1.2)]);
+    }
+  } else if (style === 'water') {
+    const deep = C('#1f6fd0'), mid = C('#49a6ee'), rim = C('#d6f3ff');
+    band(tip, tip.map((p, j) => p.clone().lerp(low[j], Math.pow(j / N, 1.6))), (f, e) => [e ? deep : mid, (e ? 0.55 : 0.85) * peak * Math.pow(f, 1.1)]);
+    band(along(-0.015), along(0.06).map((p, j) => tip[j].clone().lerp(p, j / N)), (f, e) => [rim, (e ? 0.2 : 0.95) * Math.pow(f, 0.9)]);     // the bright rim
+  } else if (style === 'fire') {
+    const red = C('#ff3b12'), org = C('#ff9a1a'), yel = C('#ffe45c'), hot = C('#fffbe6');     // (bright and nearly solid: a thin dark red over a floor reads as brown)
+    const lick = tip.map((p, j) => p.clone().add(out_(j).multiplyScalar(blade * (0.02 + 0.07 * r()) * (0.4 + 0.6 * (1 - j / N)))));
+    band(lick, tip.map((p, j) => p.clone().lerp(low[j], Math.pow(j / N, 1.3))), (f, e) => [mix(red, org, f * 1.3 - (e ? 0 : 0.25)), Math.min(1, (e ? 0.9 : 0.7) * Math.pow(f, 0.9))]);
+    band(along(0.04), along(0.55).map((p, j) => along(0.04)[j].clone().lerp(p, Math.pow(j / N, 2))), (f, e) => [mix(org, e ? hot : yel, f * 1.4), Math.min(1, (e ? 1.1 : 1) * Math.pow(f, 1.2))]);   // the hot core, nearest the blade
+  } else {
+    const c = C(o.color || '#ffffff');
+    band(tip, tip.map((p, j) => p.clone().lerp(low[j], Math.pow(j / N, 2))), (f, e) => [c, peak * Math.pow(f, 1.4) * (e ? 0.35 : 1)]);     // brightest along the far edge
+  }
+}
+function fxDraw(path, parts, t, dtFrame, o) {          // the effect at time t → a Group, or null when there is nothing of it then
+  const grp = new THREE.Group(), mass = new THREE.Group(); fxBand(path, t, dtFrame, o, grp);
+  const right = new THREE.Vector3().setFromMatrixColumn(cam.matrixWorld, 0), upv = new THREE.Vector3().setFromMatrixColumn(cam.matrixWorld, 1), gy = groundAt(path, t);
+  // A FLASH AT THE FAR END ("flash": a gun's muzzle - its picture points up from the middle of its bottom edge, turned along the barrel as the
+  // camera sees it; "at": the seconds of the clip it fires, "life": how long it shows), with a "glow" (a glint) on the muzzle itself
+  for (const F of [o.flash, o.glow].filter((x) => x && x.key)) for (const [n_, ta] of (F.at || o.flash.at || []).entries()) {
+    // (shown on the frame NEAREST its moment - the frames fall where they fall, 0.183 s apart for 4 over 0.55 s: a 0.03 s flash between two of
+    //  them was never seen)
+    const a = t - ta; if (a < -dtFrame / 2 - 1e-6 || a >= dtFrame / 2 - 1e-6) continue;
+    const k = Math.max(0, Math.min(path.T.length - 1, Math.round((ta - path.T[0]) / path.dt))), dir = path.tip[k].clone().sub(path.low[k]).normalize();
+    const u = Math.min(1, Math.max(0, a + dtFrame / 2) / Math.max(1e-6, dtFrame) * 0.6), size = (F.size ?? 0.12) * (1 + (F.grow ?? 0.3) * u), ang = Math.atan2(dir.dot(upv), dir.dot(right));
+    const m = new THREE.Sprite(new THREE.SpriteMaterial({ map: fxTex[F.key][(n_ + Math.floor(u * 2)) % F.cells], color: new THREE.Color(F.color || '#ffd27a'), transparent: true,
+      opacity: (F.alpha ?? 1) * (1 - Math.pow(u, 2)), rotation: ang - Math.PI / 2, depthWrite: false, toneMapped: false }));          // (blended normally: added onto the clear layer, it left no opacity - the layer is laid over the sprite anyway)
+    m.position.copy(path.tip[k]).addScaledVector(dir, size * (F.ahead ?? 0.42)); m.scale.set(size, size, 1); m.frustumCulled = false; grp.add(m);
+  }
+  for (const q of parts) {
+    const a = t - q.born; if (a < 0 || a > q.life) continue;
+    const P = q.P, dr = P.drag ?? 0, g = P.gravity ?? 0, e = dr > 0 ? (1 - Math.exp(-dr * a)) / dr : a;
+    const p = q.at.clone().addScaledVector(q.v, e); p.y += 0.5 * g * a * a;
+    if (P.sway) p.addScaledVector(right, P.sway * Math.sin((P.sway_hz ?? 2) * 6.283 * a + q.phase));
+    if (q.hit && a >= q.hit.a) {          // "ground": "splash" - burst where it landed: a ring spreading on the floor, a few droplets thrown up
+      const s_ = a - q.hit.a, T_ = 0.3; if (s_ > T_ || !q.splash) continue; const u_ = s_ / T_, R_ = q.size * (0.3 + 1.1 * u_);
+      const ring = new THREE.Mesh(new THREE.RingGeometry(R_ * 0.8, R_, 28), new THREE.MeshBasicMaterial({ color: 0xe4f5ff, transparent: true, opacity: 0.7 * (1 - u_), side: THREE.DoubleSide, depthWrite: false, toneMapped: false }));
+      ring.rotation.x = -Math.PI / 2; ring.position.copy(q.hit.at).setY(gy + 0.003); ring.frustumCulled = false; grp.add(ring);
+      q.sp.forEach((z, i_) => { const ang = 6.283 * (z + i_ / 3), out_ = new THREE.Vector3(Math.cos(ang), 0, Math.sin(ang)).multiplyScalar(q.size * (1.2 + 2 * z) * u_);
+        const dp = new THREE.Mesh(new THREE.CircleGeometry(q.size * 0.16, 10), new THREE.MeshBasicMaterial({ color: 0x8fd0ff, transparent: true, opacity: 0.9 * (1 - u_), depthWrite: false, toneMapped: false }));
+        dp.position.copy(q.hit.at).add(out_).setY(gy + q.size * (2.2 + 2 * z) * u_ * (1 - u_) * 2); dp.quaternion.copy(cam.quaternion); dp.frustumCulled = false; grp.add(dp); });
+      continue;
+    }
+    if (p.y < gy) { if ((P.ground ?? 'die') === 'die') continue; p.y = gy + 0.002; }
+    const u = a / q.life, alpha = Math.min(1, u / 0.08) * Math.min(1, (1 - u) / (P.fade ?? 0.35));
+    const size = q.size * (P.shrink ? Math.pow(1 - u, P.shrink) : 1) * (P.grow ? 1 + P.grow * u : 1);
+    let rot = q.rot + q.spin * a;
+    if (P.swirl) {          // a flow that turns with place and time, so neighbours go together: a body of flame parts into tongues as it rises
+      const w = P.swirl * u, kx = 17, ky = 13;
+      p.addScaledVector(right, w * Math.sin(ky * p.y + 5.1 * t + 1.3)).addScaledVector(upv, 0.5 * w * Math.sin(kx * p.dot(right) + 4.3 * t + 0.4));
+    }
+    if (P.blob) {           // a soft round weight added into the field: red its amount, green its amount times its heat (1 just born .. 0 at its end)
+      const m = new THREE.Sprite(new THREE.SpriteMaterial({ map: blobTex(), color: new THREE.Color().setRGB(1, 1 - u, 0, THREE.LinearSRGBColorSpace), opacity: alpha * (P.alpha ?? 1), transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false }));
+      if (P.stretch) {        // a fast drop is drawn long along its way, as the eye sees it: a streak while fast, round as it slows
+        const vel = q.v.clone().multiplyScalar(dr > 0 ? Math.exp(-dr * a) : 1); vel.y += g * a; const vx = vel.dot(right), vy = vel.dot(upv), L_ = 1 + Math.min(2.5, P.stretch * Math.hypot(vx, vy));
+        m.material.rotation = Math.atan2(vy, vx); m.position.copy(p); m.scale.set(size * L_, size / Math.sqrt(L_), 1);
+      } else { m.position.copy(p); m.scale.set(size, size, 1); }
+      m.frustumCulled = false; mass.add(m); continue;
+    }
+    if (P.turn === 'path') { const vel = q.v.clone().multiplyScalar(dr > 0 ? Math.exp(-dr * a) : 1); vel.y += g * a; rot = Math.atan2(vel.dot(upv), vel.dot(right)) - Math.PI / 2; }
+    else if (P.turn === 'up') rot = q.tilt;
+    const m = new THREE.Sprite(new THREE.SpriteMaterial({ map: fxTex[P.key][q.cell], color: new THREE.Color(P.color || '#ffffff'), transparent: true, opacity: alpha * (P.alpha ?? 1), rotation: rot, depthWrite: false, toneMapped: false }));
+    m.position.copy(p); m.scale.set(size, size, 1); m.frustumCulled = false; grp.add(m);
+  }
+  if (mass.children.length) grp.userData.mass = mass;
+  return grp.children.length || mass.children.length ? grp : null;
+}
+// A BODY OF WATER OR FLAME ("mass" in a style), not loose pieces. Water flung off a swing is a sheet that stretches into strings and then
+// breaks into drops; flame is one hot body that lags behind, rises and cools. Both come from the same pieces, drawn another way: each
+// is a soft round weight ADDED into a field, and only where the field passes a level is anything shown - so pieces close together are
+// one body, a thin neck forms as they part, and it breaks. Water: darker where deep, a light rim, a highlight from the field's slope.
+// Flame: the colour is the heat (white-yellow where much and new, through orange to red where little and old).
+let _blob = null, _rt = null, _quad = null;
+function blobTex() {
+  if (_blob) return _blob;
+  const c = document.createElement('canvas'); c.width = c.height = 64; const g = c.getContext('2d'), im = g.createImageData(64, 64);
+  for (let y = 0; y < 64; y++) for (let x = 0; x < 64; x++) { const r2 = ((x - 31.5) ** 2 + (y - 31.5) ** 2) / (31.5 ** 2), i = 4 * (y * 64 + x); im.data[i] = im.data[i + 1] = im.data[i + 2] = 255; im.data[i + 3] = r2 >= 1 ? 0 : Math.round(255 * Math.exp(-4 * r2) * (1 - r2)); }
+  g.putImageData(im, 0, 0); _blob = new THREE.CanvasTexture(c); _blob.colorSpace = THREE.NoColorSpace; return _blob;
+}
+const MASS_FRAG = `
+uniform sampler2D field; uniform int kind; uniform vec2 px; varying vec2 vUv;
+float F(vec2 o) { return texture2D(field, vUv + o * px).r; }
+void main() {
+  vec4 f = texture2D(field, vUv); float d = f.r;
+  if (kind == 0) {                                   // water
+    float a = smoothstep(0.50, 0.60, d); if (a <= 0.0) discard;
+    vec2 g = vec2(F(vec2(3., 0.)) - F(vec2(-3., 0.)), F(vec2(0., 3.)) - F(vec2(0., -3.)));
+    vec3 n = normalize(vec3(-g * 3.0, 1.0));
+    float thick = smoothstep(0.8, 2.4, d), rim = 1.0 - smoothstep(0.56, 0.82, d);
+    vec3 col = mix(vec3(0.42, 0.74, 0.97), vec3(0.13, 0.44, 0.84), thick);                         // thin: pale; deep: darker blue
+    col = mix(col, vec3(0.88, 0.97, 1.0), rim * 0.85);                                            // the bright rim (the surface turning away)
+    float spec = max(dot(n, normalize(vec3(0.5, 0.55, 0.67))), 0.0);                              // the light from the upper right, as the figure's
+    col = mix(col, vec3(1.0), step(0.92, spec) * step(0.7, d));                                   // a hard highlight where the body faces it
+    gl_FragColor = vec4(col, a * clamp(0.62 + 0.3 * thick + 0.4 * rim, 0.0, 0.95));               // see-through where thin, near solid at the rim
+  } else {                                           // flame
+    float heat = f.g / max(f.r, 1e-4), v = heat * smoothstep(0.45, 7.0, d);       // hot where there is much of it AND it is new: the core
+    float a = smoothstep(0.42, 0.50, d) * smoothstep(0.12, 0.5, heat); if (a <= 0.0) discard;      // (gone as it cools: left red and whole it read as paint)
+    vec3 col = v > 0.66 ? vec3(1.0, 0.97, 0.80) : v > 0.40 ? vec3(1.0, 0.86, 0.30) : v > 0.13 ? vec3(1.0, 0.56, 0.10) : mix(vec3(0.42, 0.10, 0.06), vec3(0.95, 0.24, 0.08), smoothstep(0.2, 0.6, heat));      // the rim darkens as it cools
+    gl_FragColor = vec4(col, a);
+  }
+}`;
+function massPass(mass, kind) {          // the field into a buffer (the body hiding it where it is in front), then the field's look onto the canvas
+  const sz = renderer.getDrawingBufferSize(new THREE.Vector2());
+  if (!_rt || _rt.width !== sz.x || _rt.height !== sz.y) { if (_rt) _rt.dispose(); _rt = new THREE.WebGLRenderTarget(sz.x, sz.y, { type: THREE.HalfFloatType, depthBuffer: true }); }
+  if (!_quad) {
+    const m = new THREE.ShaderMaterial({ uniforms: { field: { value: null }, kind: { value: 0 }, px: { value: new THREE.Vector2() } }, transparent: true, depthTest: false, depthWrite: false,
+      vertexShader: 'varying vec2 vUv; void main() { vUv = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }', fragmentShader: MASS_FRAG });
+    _quad = { scene: new THREE.Scene(), cam: new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1), m }; const q = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), m); q.frustumCulled = false; _quad.scene.add(q);
+  }
+  scene.add(mass); renderer.setRenderTarget(_rt); renderer.clear(); renderer.render(scene, cam); renderer.setRenderTarget(null); scene.remove(mass);
+  mass.traverse((x) => { if (x.material) x.material.dispose(); });
+  _quad.m.uniforms.field.value = _rt.texture; _quad.m.uniforms.kind.value = kind === 'fire' ? 1 : 0; _quad.m.uniforms.px.value.set(1 / sz.x, 1 / sz.y);
+  renderer.render(_quad.scene, _quad.cam);
+}
+// opt.yaw: this animation seen from another side than its facing's (degrees, as FACING: a side view's ladder climb, 180 - her back to the
+// camera); opt.pinY: the hips kept at the first frame's height too (a climb's clip goes up a rung a cycle: the game moves the sprite)
+window.frames = (clipName, dir, n, t0, t1, head, up = 0, wide = 1, shadows = false, opt = {}) => {
+  window.shadowShots = []; window.heldShots = []; window.bodyShots = [];
+  root.rotation.y = FACING[dir] * Math.PI / 180;
+  if (opt && opt.yaw !== undefined && opt.yaw !== null) root.rotation.y = opt.yaw * Math.PI / 180;
+  mixer.stopAllAction();
+  const clip = clips.find((c) => c.name === clipName) || clips[0];
+  const act = mixer.clipAction(clip); act.play();
+  const out = []; let x0 = null, z0 = null, y0 = null;
+  // ONLY SOME PARTS FROM THIS CLIP (an action's "base": {"clip": "turn", "t": 0.55, "only": ["RightShoulder", ...]} - the user: after the
+  // turn, only the arm waving): every other bone held in the base clip's pose at that moment, the named ones (and what hangs off them) moving
+  let base = null;
+  if (opt && opt.base) {
+    const bc = clips.find((c) => c.name === opt.base.clip); const only = opt.base.only || [];
+    if (bc) { mixer.stopAllAction(); const ba = mixer.clipAction(bc); ba.play(); mixer.setTime(opt.base.t || 0);
+      // (or "bones": the other way round - only those held, the rest the clip's: a wave whose left arm stays as the turn left it)
+      base = Object.entries(bones).filter(([k]) => opt.base.bones ? opt.base.bones.some((x) => k.startsWith(x)) : !only.some((x) => k.startsWith(x))).map(([, b]) => [b, b.quaternion.clone(), b.position.clone()]);
+      // ("pin": the hips kept over where they stood at that moment of the base clip - the turn's frames stand over its first)
+      if (hips && opt.base.pin !== undefined) { const at = hips.position.clone(); mixer.setTime(opt.base.pin); const e = base.find(([x]) => x === hips); if (e) { e[2].x = hips.position.x; e[2].z = hips.position.z; } mixer.setTime(opt.base.t || 0); }
+      mixer.stopAllAction(); act.play(); }
+  }
+  const baseRoots = base && !opt.base.bones ? (opt.base.only || []).map((k) => bones[k]).filter((b) => b && !(opt.base.only || []).some((x) => x !== Object.keys(bones).find((k) => bones[k] === b) && Object.keys(bones).find((k) => bones[k] === b.parent)?.startsWith(x))) : [];
+  window.trailShots = []; window.trailTips = []; window.headShots = []; window.floorLows = []; window.edgeShots = []; window.trailEdges = [];
+  // THE MIXER WRITES A BONE ONLY WHEN ITS VALUE CHANGED since it last wrote it (three's PropertyMixer). What is done to the pose after
+  // it - the shoulders raised, the head lifted, the fingers curled - is then never undone where a bone holds still: a swing with a
+  // trail is posed 200 times to trace its path first, and an arm the clip keeps still was raised 200 times over - frame one showed it
+  // straight up. So the pose as the mixer left it is put back before every new one.
+  let animated = null;
+  const pose = (t, keep = false) => {
+    if (animated) for (const [b, q, p] of animated) { b.quaternion.copy(q); b.position.copy(p); }
+    if (hips && x0 === null) { mixer.setTime(t0); x0 = hips.position.x; z0 = hips.position.z; y0 = hips.position.y; }
+    mixer.setTime(t);
+    animated = Object.values(bones).map((b) => [b, b.quaternion.clone(), b.position.clone()]);
+    if (base) {
+      // the moving parts' roots keep their turn against the HIPS as the clip has it, not against their parent: the clip's chest is twisted
+      // otherwise than the base's, and the arm copied bone by bone swung across her chest
+      // ("seen": the moving parts kept as THE CAMERA saw them in the clip turned to that yaw - the wave as it was liked, on the base's body)
+      const ry = root.rotation.y, seen = opt.base.seen !== undefined && opt.base.seen !== null; if (seen) root.rotation.y = opt.base.seen * Math.PI / 180;
+      root.updateMatrixWorld(true); const hq = new THREE.Quaternion(), rel = [];
+      if (hips && !seen) hips.getWorldQuaternion(hq);
+      for (const b of baseRoots) { const w = new THREE.Quaternion(); b.getWorldQuaternion(w); rel.push([b, hq.clone().invert().multiply(w)]); }
+      for (const [b, q, p] of base) { b.quaternion.copy(q); b.position.copy(p); }
+      root.rotation.y = ry; root.updateMatrixWorld(true); if (hips && !seen) hips.getWorldQuaternion(hq);
+      for (const [b, r] of rel) { const pw = new THREE.Quaternion(); b.parent.getWorldQuaternion(pw); b.quaternion.copy(pw.invert().multiply(hq.clone().multiply(r))); }
+    }
+    if (hips && (!base || opt.base.bones)) { hips.position.x = x0; hips.position.z = z0; if (opt && opt.pinY) hips.position.y = y0; }      // the walk stays on the spot
+    curlFingers();
+    root.updateMatrixWorld(true); shoulders(up, wide); root.updateMatrixWorld(true); headUp(head); root.updateMatrixWorld(true); if (!FEET_SKIP.has(clip.name)) toesIn(); onFloor(keep, !!(opt && opt.stick));
+  };
+  const fx = held && FX ? fxPath(pose, t0, t1, FX) : null, parts = fx ? fxPieces(fx, FX) : [];
+  const heldQ = held ? held.quaternion.clone() : null; window.heldNudged = []; window.heldUnclipped = [];
+  // CALMER PARTS (an action's "calm": {"bones": [...], "keep": 0.25} - the user: in a wave the other arm and the head moved too much, "a quarter of it"):
+  // each of those bones' turn over the move averaged first, then every frame keeps only `keep` of its way from that average
+  const calm = opt && opt.calm, avg = new Map();
+  if (calm) {
+    // ("bones": the ones named; or "except": every bone but those whose names start so - a wave calming all but the waving arm)
+    const every = []; root.traverse((o) => { if (o.isBone) every.push(o); });
+    const bs = calm.except ? every.filter((b) => !calm.except.some((x) => (Object.keys(bones).find((k) => bones[k] === b) || b.name).startsWith(x))) : (calm.bones || []).map((k) => bones[k]).filter(Boolean);
+    const acc = new Map(bs.map((b) => [b, [0, 0, 0, 0]])), hp = new THREE.Vector3(); let hn = 0;
+    for (let i = 0; i < n; i++) { pose(t0 + (t1 - t0) * i / n, false); if (hips && calm.except) { hp.add(hips.position); hn++; } for (const b of bs) { const q = b.quaternion, s = acc.get(b), sg = (s[0] * q.x + s[1] * q.y + s[2] * q.z + s[3] * q.w) < 0 ? -1 : 1; s[0] += sg * q.x; s[1] += sg * q.y; s[2] += sg * q.z; s[3] += sg * q.w; } }
+    for (const b of bs) { const s = acc.get(b); avg.set(b, new THREE.Quaternion(s[0], s[1], s[2], s[3]).normalize()); }
+    if (hn) calm.hipsAt = hp.divideScalar(hn);          // (the hips' bob and sway calmed too)
+  }
+  for (let i = 0; i < n; i++) {
+    const t = t0 + (t1 - t0) * i / n;
+    pose(t, true);
+    if (calm) { for (const [b, q0] of avg) b.quaternion.copy(q0.clone().slerp(b.quaternion, calm.keep ?? 0.25));
+      if (calm.hipsAt && hips) hips.position.copy(calm.hipsAt.clone().lerp(hips.position, calm.keep ?? 0.25)); root.updateMatrixWorld(true); onFloor(false); }
+    if (heldQ) { held.quaternion.copy(heldQ); held.updateMatrixWorld(true); }
+    const un = heldQ && opt && opt.unclip ? outOfBody() : 0; window.heldUnclipped.push(un);
+    if (opt && opt.clear) { out.push(heldClearance()); continue; }          // (nothing rendered: how far the held thing is from the body, frame by frame)
+    if (heldQ) window.heldNudged.push(held.userData.kind === 'sword' ? overOtherHand() : 0);
+    renderer.render(scene, cam); out.push(renderer.domElement.toDataURL('image/png')); window.headShots.push(headView()); window.edgeShots.push(edgeHit());
+    if (held && FX) {      // the swing's effect alone, the body and the held thing cutting it where they are in front → window.trailShots
+      // "frames_x": m effect frames to each of the body's (the body is drawn 8 times, the effect costs nothing): shown at m times the
+      // pace over the same body frame, a sheet of water is seen tearing instead of being whole in one frame and drops in the next
+      const m = Math.max(1, FX.frames_x || 1), solid = []; root.traverse((o) => { if (o.isMesh) { solid.push([o, o.material]); o.material = HIDE; } });
+      for (let j = 0; j < m; j++) {
+        // the m effect frames sit AROUND the body frame's moment (m = 3: a third of a frame before it, on it, a third after), not all after
+        // it: the drawn body holds one pose for all m, and an effect only ahead of it ran up to 2/3 of a frame past the drawn tip (the
+        // water already down at the feet while the umbrella was still up). Kept inside the clip at its two ends
+        const te = Math.min(t1, Math.max(t0, t + (t1 - t0) / n * (j - (m - 1) / 2) / m));
+        const ribbon = fx ? fxDraw(fx, parts, te, (t1 - t0) / n, FX) : null;
+        // (where the far end - a gun's muzzle - is on this picture, its px: the user moves the effect from there to where the DRAWN gun has it, bodyedit.py)
+        if (fx) { const kk = Math.max(0, Math.min(fx.T.length - 1, Math.round((te - fx.T[0]) / fx.dt))), v = fx.tip[kk].clone().project(cam), cw = renderer.domElement.width, ch = renderer.domElement.height;
+          window.trailTips.push([+((v.x + 1) / 2 * cw).toFixed(1), +((1 - v.y) / 2 * ch).toFixed(1), cw, ch]); } else window.trailTips.push(null);
+        if (!ribbon) { window.trailShots.push(null); window.trailEdges.push(false); continue; }
+        renderer.clear(); renderer.autoClear = false;
+        if (ribbon.userData.mass) massPass(ribbon.userData.mass, FX.mass);
+        scene.add(ribbon); renderer.render(scene, cam); scene.remove(ribbon); renderer.autoClear = true;
+        ribbon.traverse((x) => { if (x.isMesh) x.geometry.dispose(); if (x.material) x.material.dispose(); });
+        window.trailShots.push(renderer.domElement.toDataURL('image/png')); window.trailEdges.push(edgeHit());
+      }
+      solid.forEach(([o, mt]) => { o.material = mt; });
+    }
+    if (held && window.wantHeld) {       // the held thing alone, and the body alone → window.heldShots / bodyShots (where the held thing should be drawn)
+      const others = []; root.traverse((o) => { if (o.isMesh && !isHeld(o)) { others.push(o); o.visible = false; } });
+      renderer.render(scene, cam); window.heldShots.push(renderer.domElement.toDataURL('image/png'));
+      others.forEach((o) => { o.visible = true; }); held.visible = false;
+      renderer.render(scene, cam); window.bodyShots.push(renderer.domElement.toDataURL('image/png')); held.visible = true;
+    }
+    if (shadows) {                       // the same pose, flat on the ground → window.shadowShots
+      window.shadowShots.push(shadowShot());
+    }
+  }
+  root.position.y = 0;
+  return out;
+};
+// IN-BETWEEN POSES ("between": [from, to] in an action): the body part-way from one clip's pose to another's - the frames that join
+// a walk to an attack's first pose, which no clip has. Both clips are played at once at one moment each, weighted (eased, so it
+// leaves and arrives gently); the hips stay on the spot each clip keeps.
+// pinA, pinB: the moment of each clip whose place the hips keep - an action's frames all stand where its FIRST frame stands (window.frames),
+// so the end of an action that steps (a spinning cut) is laid where the action began, not where the clip has walked to
+// yawA, yawB: the side each end is seen from, where it is not the facing's own (an end with "face") - the body turns from one to the other
+// HOW FAR THE HELD THING IS FROM THE BODY (the user: "the sword must not pass through the body"): the part of it out of the fist - from where
+// the handle ends to its tip (userData.reach) - against every 2nd vertex of the body as posed, leaving out the holding hand and forearm (they
+// hold it). → [the least distance less the thing's radius, in figure heights; the bone of the nearest vertex]
+function heldClearance() {
+  if (!held || !held.children[0] || !held.children[0].userData.reach) return null;
+  cam.updateMatrixWorld(true);         // (a camera's matrices are brought up to date by a render: after handShots, with none since, they were still the close-up's)
+  const obj = held.children[0], re = obj.userData.reach, r = (obj.userData.grip || {}).r || 0;
+  const A = obj.localToWorld(new THREE.Vector3(...re.base)), B = obj.localToWorld(new THREE.Vector3(...re.tip)), AB = B.clone().sub(A), L2 = Math.max(1e-9, AB.lengthSq());
+  const skip = new RegExp(heldSide + '(Hand|ForeArm)'), v = new THREE.Vector3(), P = new THREE.Vector3(); let best = Infinity, who = '';
+  root.traverse((o) => {
+    if (!o.isSkinnedMesh) return;
+    const pos = o.geometry.attributes.position, si = o.geometry.attributes.skinIndex, sw = o.geometry.attributes.skinWeight, bs = o.skeleton.bones;
+    for (let k = 0; k < pos.count; k += 2) {
+      let mb = 0, mw = -1; for (let j = 0; j < 4; j++) { const w = sw.getComponent(k, j); if (w > mw) { mw = w; mb = si.getComponent(k, j); } }
+      const nm = (bs[mb] && bs[mb].name) || ''; if (skip.test(nm)) continue;
+      v.fromBufferAttribute(pos, k); o.applyBoneTransform(k, v); v.applyMatrix4(o.matrixWorld);
+      const tt = Math.max(0, Math.min(1, P.copy(v).sub(A).dot(AB) / L2)); P.copy(A).addScaledVector(AB, tt); const dd = P.distanceTo(v);
+      if (dd < best) { best = dd; who = nm.replace(/^mixamorig:?/, ''); }
+    }
+  });
+  // ... and what a flat picture cannot tell (the user: "did the umbrella go through her?", "her left hand took the umbrella's tip" - neither had
+  // happened): the OTHER hand's distance from it, and whether it is nearer the camera than the body or farther (its middle against the chest's,
+  // in the camera's depth: + in front of the body, - behind it), in figure heights
+  const other = bones[(heldSide === 'Right' ? 'Left' : 'Right') + 'Hand'], chest = bones.Spine2 || bones.Spine1 || bones.Spine;
+  let od = Infinity; if (other) { const h = other.getWorldPosition(new THREE.Vector3()); const tt = Math.max(0, Math.min(1, P.copy(h).sub(A).dot(AB) / L2)); od = P.copy(A).addScaledVector(AB, tt).distanceTo(h); }
+  const camZ = (q) => q.clone().applyMatrix4(cam.matrixWorldInverse).z, mid = A.clone().add(B).multiplyScalar(0.5);
+  const dz = chest ? camZ(mid) - camZ(chest.getWorldPosition(new THREE.Vector3())) : 0;
+  // ... and which way it points in the picture, from the fist to its far end (degrees: 0 to the right, 90 up) - the guard's last frame had the stick
+  // pointing up from his fist and the image model drew the sabre pointing down, as a sword mostly is
+  const a2 = A.clone().applyMatrix4(cam.matrixWorldInverse), b2 = B.clone().applyMatrix4(cam.matrixWorldInverse), ang = Math.atan2(b2.y - a2.y, b2.x - a2.x) * 180 / Math.PI;
+  return [best - r, who, od - r, dz, ang];
+}
+// A STICK AND THE OTHER HAND NEVER ON TOP OF EACH OTHER IN THE PICTURE (the user: "in that frame the hand and the umbrella overlap - draw the
+// sword a little above the hand, when rendering"). In 3D the girl's left hand was a third of her height from the umbrella; in the picture it lay on
+// its far end, and the image model drew her holding the tip. Where the stick passes within a hand's breadth of the other hand on the screen, it is
+// turned in the picture's plane about the fist, 3 degrees at a time up to 30, the least turn that takes it clear of that hand and over it. → the turn
+// AN ACTION'S SWORD NEVER THROUGH THE BODY (the user, of a spinning cut that swung a 0.75 m stick 0.9 % of the height into the leg in one frame): where
+// a frame has it in the body it is turned about the fist - across the blade, 3° at a time up to 30°, either way - the least turn that keeps it half a
+// hundredth of the height clear (else the clearest found). Only that frame; the clip's own swing is left as it is elsewhere
+function outOfBody() {
+  const c0 = heldClearance(); if (!c0 || c0[0] >= 0.005) return 0;
+  const q0 = held.quaternion.clone(); let best = [c0[0], 0, q0];
+  for (let a = 3; a <= 30; a += 3) {
+    for (const ax of [new THREE.Vector3(1, 0, 0), new THREE.Vector3(0, 0, 1)]) for (const sg of [1, -1]) {
+      held.quaternion.copy(q0).multiply(new THREE.Quaternion().setFromAxisAngle(ax, sg * a * Math.PI / 180)); held.updateMatrixWorld(true);
+      const c = heldClearance(); if (c && c[0] > best[0]) best = [c[0], sg * a, held.quaternion.clone()];
+    }
+    if (best[0] >= 0.005) break;
+  }
+  held.quaternion.copy(best[2]); held.updateMatrixWorld(true); return best[1];
+}
+function overOtherHand() {
+  const obj = held.children[0], re = obj.userData.reach, other = bones[(heldSide === 'Right' ? 'Left' : 'Right') + 'Hand'];
+  if (!re || !other) return 0;
+  root.updateMatrixWorld(true); cam.updateMatrixWorld(true);
+  const H = other.getWorldPosition(new THREE.Vector3()).applyMatrix4(cam.matrixWorldInverse), M = 0.05;      // (camera space: x across, y up; a hand's breadth and the stick's)
+  const near = () => {
+    const A = obj.localToWorld(new THREE.Vector3(...re.base)).applyMatrix4(cam.matrixWorldInverse), B = obj.localToWorld(new THREE.Vector3(...re.tip)).applyMatrix4(cam.matrixWorldInverse);
+    const dx = B.x - A.x, dy = B.y - A.y, tt = Math.max(0, Math.min(1, ((H.x - A.x) * dx + (H.y - A.y) * dy) / Math.max(1e-9, dx * dx + dy * dy)));
+    const px = A.x + tt * dx, py = A.y + tt * dy; return [Math.hypot(H.x - px, H.y - py), py - H.y];
+  };
+  if (near()[0] >= M) return 0;
+  const q0 = held.quaternion.clone(), axis = cam.getWorldDirection(new THREE.Vector3()), pq = held.parent.getWorldQuaternion(new THREE.Quaternion()), pqi = pq.clone().invert();
+  for (let a = 3; a <= 30; a += 3) for (const sg of [1, -1]) {
+    held.quaternion.copy(q0).premultiply(pqi.clone().multiply(new THREE.Quaternion().setFromAxisAngle(axis, sg * a * Math.PI / 180)).multiply(pq)); held.updateMatrixWorld(true);
+    const [d, over] = near(); if (d >= M && over > 0) return sg * a;
+  }
+  held.quaternion.copy(q0); held.updateMatrixWorld(true); return 0;
+}
+window.blendFrames = (clipA, tA, clipB, tB, dir, n, head, up = 0, wide = 1, shadows = false, pinA = null, pinB = null, yawA = null, yawB = null) => {
+  window.shadowShots = []; window.heldShots = []; window.bodyShots = []; window.trailShots = [];
+  root.rotation.y = FACING[dir] * Math.PI / 180;
+  const ya = yawA === null ? FACING[dir] : yawA, yb = yawB === null ? FACING[dir] : yawB, turnBy = ((yb - ya + 540) % 360) - 180;
+  const find = (nm) => clips.find((c) => c.name === nm) || clips[0], A = mixer.clipAction(find(clipA)), B = mixer.clipAction(find(clipB));
+  const only = (act, t) => { mixer.stopAllAction(); act.play(); mixer.setTime(t); return hips ? [hips.position.x, hips.position.z] : [0, 0]; };
+  const pa = only(A, pinA === null ? tA : pinA), pb = only(B, pinB === null ? tB : pinB), out = []; window.headShots = []; window.floorLows = []; window.edgeShots = []; window.trailEdges = [];
+  // the held thing kept out of the body here too, and its distance from it measured, as window.frames does for a clip (the poses between two
+  // moves had neither: the rain girl's recovery put the sword through her hip, drawn as stabbing her back - the user)
+  const heldQ = held && window.wantHeld ? held.quaternion.clone() : null; window.heldUnclipped = []; window.blendClear = []; window.heldNudged = [];
+  for (let i = 0; i < n; i++) {
+    const u = (i + 1) / (n + 1), w = u * u * (3 - 2 * u); root.rotation.y = (ya + turnBy * w) * Math.PI / 180;
+    mixer.stopAllAction(); A.reset().play(); B.reset().play(); A.setEffectiveWeight(1 - w); B.setEffectiveWeight(w); A.time = tA; B.time = tB; mixer.update(0);
+    if (hips) { hips.position.x = pa[0] + (pb[0] - pa[0]) * w; hips.position.z = pa[1] + (pb[1] - pa[1]) * w; }
+    curlFingers();
+    root.updateMatrixWorld(true); shoulders(up, wide); root.updateMatrixWorld(true); headUp(head); root.updateMatrixWorld(true); onFloor(true);
+    if (heldQ) { held.quaternion.copy(heldQ); held.updateMatrixWorld(true); }
+    window.heldUnclipped.push(heldQ && window.unclipBlend ? outOfBody() : 0); window.blendClear.push(heldQ && window.unclipBlend ? heldClearance() : null);
+    renderer.render(scene, cam); out.push(renderer.domElement.toDataURL('image/png')); window.headShots.push(headView()); window.edgeShots.push(edgeHit());
+    if (held && window.wantHeld) {       // the held thing alone, and the body alone (as window.frames has them: where the held thing should be drawn)
+      const others = []; root.traverse((o) => { if (o.isMesh && !isHeld(o)) { others.push(o); o.visible = false; } });
+      renderer.render(scene, cam); window.heldShots.push(renderer.domElement.toDataURL('image/png'));
+      others.forEach((o) => { o.visible = true; }); held.visible = false;
+      renderer.render(scene, cam); window.bodyShots.push(renderer.domElement.toDataURL('image/png')); held.visible = true;
+    }
+    if (shadows) {                       // the in-between pose, flat on the ground
+      window.shadowShots.push(shadowShot());
+    }
+  }
+  if (heldQ) { held.quaternion.copy(heldQ); held.updateMatrixWorld(true); }
+  A.setEffectiveWeight(1); B.setEffectiveWeight(1); mixer.stopAllAction(); root.position.y = 0;
+  return out;
+};
+// THE POSES BETWEEN TWO MOVES, PART BY PART (the user: "take each part's vector and change it - that settles these by itself"): the two end poses
+// are taken whole - every bone's turn, each foot's place and turn, where the head looks - and placed so the foot that stands in both stands on
+// the same spot (the body carries over it, the "planted" foot never slides); the other foot is lifted and carried to its new place on an arc in
+// the middle of the move; each leg is bent to reach its foot (two-bone IK, the knee as the blended pose points it); the head turns to where it
+// will look in the first half, ahead of the body; every other bone turns smoothly from one pose to the other. → the frames; window.partInfo: where
+// the first frame's body is against the last one's (world units, and px across the picture)
+function aimBone(b, childNow, childWant) {
+  const P = b.getWorldPosition(new THREE.Vector3()), v1 = childNow.clone().sub(P), v2 = childWant.clone().sub(P);
+  if (v1.lengthSq() < 1e-12 || v2.lengthSq() < 1e-12) return;
+  const qw = new THREE.Quaternion().setFromUnitVectors(v1.normalize(), v2.normalize()), bw = b.getWorldQuaternion(new THREE.Quaternion());
+  const pq = b.parent.getWorldQuaternion(new THREE.Quaternion()).invert(); b.quaternion.copy(pq.multiply(qw.multiply(bw))); b.updateMatrixWorld(true);
+}
+function legIK(side, target) {
+  const up = bones[side + 'UpLeg'], low = bones[side + 'Leg'], foot = bones[side + 'Foot']; if (!up || !low || !foot) return;
+  root.updateMatrixWorld(true); const V = THREE.Vector3;
+  const H = up.getWorldPosition(new V()), K = low.getWorldPosition(new V()), F = foot.getWorldPosition(new V()), L1 = H.distanceTo(K), L2 = K.distanceTo(F);
+  const toT = target.clone().sub(H); const d = Math.max(Math.abs(L1 - L2) + 1e-5, Math.min(toT.length(), L1 + L2 - 1e-5)), dir = toT.normalize();
+  const pole = K.clone().sub(H); pole.sub(dir.clone().multiplyScalar(pole.dot(dir))); if (pole.lengthSq() < 1e-10) pole.set(0, 0, 1); pole.normalize();
+  const a = (L1 * L1 + d * d - L2 * L2) / (2 * d), h = Math.sqrt(Math.max(0, L1 * L1 - a * a));
+  aimBone(up, K, H.clone().addScaledVector(dir, a).addScaledVector(pole, h)); root.updateMatrixWorld(true);
+  aimBone(low, foot.getWorldPosition(new V()), H.clone().addScaledVector(dir, d)); root.updateMatrixWorld(true);
+}
+window.partBlendFrames = (clipA, tA, clipB, tB, dir, n, head, up = 0, wide = 1, shadows = false, pinA = null, pinB = null, yawA = null, yawB = null, holdA = null) => {
+  window.shadowShots = []; window.heldShots = []; window.bodyShots = []; window.trailShots = []; window.headShots = []; window.floorLows = []; window.edgeShots = []; window.trailEdges = [];
+  const V = THREE.Vector3, Q = THREE.Quaternion, ya = yawA === null ? FACING[dir] : yawA, yb = yawB === null ? FACING[dir] : yawB;
+  const find = (nm) => clips.find((c) => c.name === nm) || clips[0], all = []; root.traverse((o) => { if (o.isBone) all.push(o); });
+  const take = (clip, t, pin, yaw) => {          // a pose as window.frames renders it: its bones, feet, head and hips
+    mixer.stopAllAction(); const act = mixer.clipAction(find(clip)); act.reset().play();
+    mixer.setTime(pin === null ? t : pin); const px = hips ? hips.position.x : 0, pz = hips ? hips.position.z : 0;
+    mixer.setTime(t); if (hips) { hips.position.x = px; hips.position.z = pz; }
+    root.rotation.y = yaw * Math.PI / 180; root.position.set(0, 0, 0); curlFingers();
+    root.updateMatrixWorld(true); shoulders(up, wide); root.updateMatrixWorld(true); headUp(head); root.updateMatrixWorld(true); if (!FEET_SKIP.has(find(clip).name)) toesIn(); onFloor(false);
+    const q = new Map(all.map((b) => [b, b.quaternion.clone()])), pos = new Map(all.map((b) => [b, b.position.clone()]));
+    return measure(q, pos, yaw);
+  };
+  const measure = (q, pos, yaw) => {
+    const foot = {}, footQ = {}; for (const s of ['Left', 'Right']) { const f = bones[s + 'Foot']; if (f) { foot[s] = f.getWorldPosition(new V()); footQ[s] = f.getWorldQuaternion(new Q()); } }
+    const H = bones.Head, hf = H && H.userData.fwd ? H.userData.fwd.clone().applyQuaternion(H.getWorldQuaternion(new Q())) : new V(0, 0, 1); hf.y = 0; hf.normalize();
+    return { q, pos, foot, footQ, hf, ry: root.position.y, yaw };
+  };
+  const A = take(clipA, tA, pinA, ya); let B = take(clipB, tB, pinB, yb);
+  // holdA: the bones (by name's start) that keep A's turn all the way - the left arm left as the turn had it, into a wave that holds it so too
+  if (holdA) {
+    for (const [k, b] of Object.entries(bones)) if (holdA.some((x) => k.startsWith(x))) B.q.set(b, A.q.get(b).clone());
+    // B's feet and head measured again as now posed (its feet were the clip's own: a held leg was taken for a step - her foot lifted)
+    for (const b of all) { b.quaternion.copy(B.q.get(b)); b.position.copy(B.pos.get(b)); }
+    root.rotation.y = yb * Math.PI / 180; root.position.set(0, 0, 0); root.updateMatrixWorld(true); onFloor(false);
+    B = measure(B.q, B.pos, yb);
+  }
+  // the foot that stands in both: down in both (within 3 % of the height of the ground) and the least way apart - the poses placed so it is one spot
+  const ht = (window.figureH || 1), low = (p) => p.y < Math.min(A.foot.Left?.y ?? 9, A.foot.Right?.y ?? 9, B.foot.Left?.y ?? 9, B.foot.Right?.y ?? 9) + 0.03 * ht;
+  const sides = ['Left', 'Right'].filter((s) => A.foot[s] && B.foot[s]);
+  const flat = (p) => new V(p.x, 0, p.z); let plant = null, best = Infinity;
+  for (const s of sides) { const dd = flat(A.foot[s]).distanceTo(flat(B.foot[s])); if (low(A.foot[s]) && low(B.foot[s]) && dd < best) { best = dd; plant = s; } }
+  const shiftA = plant ? flat(B.foot[plant]).sub(flat(A.foot[plant])) : new V();          // (A moved by this: its standing foot on B's)
+  const out = [], free = sides.filter((s) => s !== plant), turnBy = ((yb - ya + 540) % 360) - 180;
+  for (let i = 0; i < n; i++) {
+    const u = (i + 1) / (n + 1), w = u * u * (3 - 2 * u), x = Math.min(1, u / 0.5), wh = x * x * (3 - 2 * x);
+    const z = Math.min(1, Math.max(0, (u - 0.2) / 0.6)), ws = z * z * (3 - 2 * z);          // (the free foot moves in the middle three fifths)
+    for (const b of all) { b.quaternion.copy(A.q.get(b)).slerp(B.q.get(b), w); b.position.copy(A.pos.get(b)).lerp(B.pos.get(b), w); }
+    root.rotation.y = (ya + turnBy * w) * Math.PI / 180; root.position.set(shiftA.x * (1 - w), A.ry + (B.ry - A.ry) * w, shiftA.z * (1 - w)); root.updateMatrixWorld(true);
+    for (const s of sides) {          // each foot to its place: the planted one where it stands, the other along an arc, lifted 4 % of the height at the middle
+      const a0 = A.foot[s].clone().add(shiftA), b0 = B.foot[s].clone(), tgt = s === plant ? b0 : a0.clone().lerp(b0, ws);
+      if (s !== plant && flat(a0).distanceTo(flat(b0)) > 0.01 * ht) tgt.y += 0.04 * ht * Math.sin(Math.PI * ws);
+      legIK(s, tgt);
+      const f = bones[s + 'Foot'], fq = A.footQ[s].clone().slerp(B.footQ[s], s === plant ? w : ws), pq = f.parent.getWorldQuaternion(new Q()).invert(); f.quaternion.copy(pq.multiply(fq)); f.updateMatrixWorld(true);
+    }
+    const H = bones.Head;          // the head where it will look, in the first half: turned about the world's up from where the blend has it
+    if (H && H.userData.fwd) {
+      root.updateMatrixWorld(true); const cur = H.userData.fwd.clone().applyQuaternion(H.getWorldQuaternion(new Q())); cur.y = 0; cur.normalize();
+      const want = A.hf.clone().lerp(B.hf, wh).normalize(), ang = Math.atan2(cur.z * want.x - cur.x * want.z, cur.dot(want));
+      for (const [k, part] of [['Neck', 1 / 3], ['Head', 2 / 3]]) { const b = bones[k]; if (!b) continue; b.parent.updateWorldMatrix(true, false);
+        const ax = new V(0, 1, 0).applyQuaternion(b.parent.getWorldQuaternion(new Q()).invert()).normalize(); b.quaternion.premultiply(new Q().setFromAxisAngle(ax, part * ang)); b.updateMatrixWorld(true); }
+    }
+    root.updateMatrixWorld(true); window.floorLows.push(+meshBox().min.y.toFixed(4));
+    renderer.render(scene, cam); out.push(renderer.domElement.toDataURL('image/png')); window.headShots.push(headView()); window.edgeShots.push(edgeHit());
+    if (shadows) window.shadowShots.push(shadowShot());
+  }
+  const o0 = new V(0, 0, 0).project(cam), o1 = shiftA.clone().project(cam), W = renderer.domElement.width;
+  window.partInfo = { plant, shift: [+shiftA.x.toFixed(4), +shiftA.z.toFixed(4)], shift_px: +((o1.x - o0.x) / 2 * W).toFixed(1), travel: Object.fromEntries(free.map((s) => [s, +(flat(A.foot[s].clone().add(shiftA)).distanceTo(flat(B.foot[s])) / ht).toFixed(3)])) };
+  root.position.set(0, 0, 0); mixer.stopAllAction();
+  return out;
+};
+// ---- something held in a hand (an action's "hold", or the character's own: carried through the walk and the standing views too) ------
+// Built here from simple shapes at real proportions (the figure is 1 unit tall: `size` is the figure's height in metres) and parented
+// to the hand bone, so it follows every frame of the clip. `grip` turns it in the hand (degrees about the hand's x, y, z) and `slide`
+// moves the hand along it (0: held at the handle). `hand`: "right" (default) or "left"; `grip` and `offset` given in the spec are taken
+// as written for either hand - look at the renders.
+let held = null, heldSide = 'Right', heldCurl = null;
+// THE HAND CLOSES ON WHAT IT HOLDS. A rig's walk has the fingers out straight: a grip lay against an open palm, and the drawing over
+// it had an open hand beside a floating gun. Each finger of the holding hand is bent from its rest pose at its three joints (the
+// clip's own finger motion is given up for that hand) - for whatever is held by a handle.
+const FINGERS = ['Index', 'Middle', 'Ring', 'Pinky'];
+function curlFingers() {
+  if (!held || !heldCurl) return;
+  const ax = new THREE.Vector3(...heldCurl.axis), bend = (b, dg) => { if (b && b.userData.restQ) b.quaternion.copy(b.userData.restQ).multiply(new THREE.Quaternion().setFromAxisAngle(ax, dg * Math.PI / 180)); };
+  for (const f of FINGERS) (heldCurl.each[f] || heldCurl.deg).forEach((dg, k) => bend(bones[`${heldSide}Hand${f}${k + 1}`], dg));
+  if (heldCurl.thumbQ) heldCurl.thumbQ.forEach((q, k) => { const b = bones[`${heldSide}HandThumb${k + 1}`]; if (b && q) b.quaternion.copy(q); });
+  else heldCurl.thumb.forEach((dg, k) => bend(bones[`${heldSide}HandThumb${k + 1}`], dg));
+}
+function openFingers() {
+  for (const s of ['Left', 'Right']) for (const f of [...FINGERS, 'Thumb']) for (const k of [1, 2, 3]) { const b = bones[`${s}Hand${f}${k}`]; if (b && b.userData.restQ) b.quaternion.copy(b.userData.restQ); }
+}
+// A HELD THING FROM A 3D MODEL (the user: "make the pistol with Tripo, keep it as an asset, and have her hold it") - "model": a GLB under
+// props/ (props/pistol.glb, made by Tripo from words) loaded by window.loadProp before setHold; built in place of the shapes, at the same
+// real size and in the same frame: +y the way it points (the barrel), +x from it down to the grip's end, the grip's middle at the origin.
+// The model's own axes: "forward" (where its barrel points, "+z" by default - Tripo's) and "down" (toward the grip's end, "-y").
+const PROPS = {};
+window.loadProp = async (url) => { if (!PROPS[url]) PROPS[url] = (await new GLTFLoader().loadAsync(url)).scene; return true; };
+const axisOf = (s) => { const v = new THREE.Vector3(); v[s[1]] = s[0] === '-' ? -1 : 1; return v; };
+function propHeld(o, lenDefault) {
+  const src = PROPS[o.model].clone(true); src.updateMatrixWorld(true);
+  const F = axisOf(o.forward || '+z'), D = axisOf(o.down || '-y'), X = new THREE.Vector3().crossVectors(D, F);          // the model's frame
+  const pts = []; src.traverse((m) => { if (m.isMesh) { const p = m.geometry.attributes.position, v = new THREE.Vector3();
+    for (let i = 0; i < p.count; i += Math.max(1, Math.floor(p.count / 4000))) { v.fromBufferAttribute(p, i).applyMatrix4(m.matrixWorld); pts.push(v.clone()); } } });
+  const f = pts.map((p) => p.dot(F)), dn = pts.map((p) => p.dot(D)), fl = Math.min(...f), fh = Math.max(...f), dl = Math.min(...dn), dh = Math.max(...dn);
+  // the grip: the back of the thing (the rear 45 % along it) and its lower part (below 35 % of its height from the top)
+  const gi = pts.map((_, i) => i).filter((i) => f[i] < fl + 0.45 * (fh - fl) && dn[i] > dl + 0.35 * (dh - dl));
+  const gc = gi.reduce((a, i) => a.add(pts[i]), new THREE.Vector3()).multiplyScalar(1 / Math.max(1, gi.length));
+  const gx = gi.map((i) => pts[i].dot(X)), gd = gi.map((i) => dn[i]);
+  const L = (o.length || lenDefault) / (o.size || 1.7), k = L / (fh - fl);            // its length along where it points, in figure heights
+  // model frame -> hand frame: F -> +y, D -> +x, X = D x F -> +x x +y = +z
+  // (D to -x: the hand's +x runs from the grip's end up to the slide - D to +x, the pistol lay upside down in the fist, its grip up)
+  const M = new THREE.Matrix4().makeBasis(D.clone().negate(), F, X.clone().negate()).invert(); const q = new THREE.Quaternion().setFromRotationMatrix(M);
+  const inner = new THREE.Group(); inner.add(src); src.position.copy(gc).multiplyScalar(-1);
+  const g = new THREE.Group(); inner.quaternion.copy(q); inner.scale.setScalar(k); g.add(inner);
+  g.userData.grip = { at: [0, 0, 0], r: k * (Math.max(...gx) - Math.min(...gx)) / 2, hl: k * (Math.max(...gd) - Math.min(...gd)) / 2 };
+  if (o.muzzle) {          // ITS MUZZLE ("muzzle": the point marked on its model - props/pistol.json): where a shot's flash comes from, and the barrel's line
+    // behind it, so the flash and the smoke go along the barrel (from the grip to the muzzle, they leaned down with the grip's slant)
+    const toG = (p) => p.clone().sub(gc).multiplyScalar(k).applyQuaternion(q), mz = new THREE.Vector3(...o.muzzle);
+    g.userData.reach = { tip: toG(mz).toArray(), base: toG(mz.clone().addScaledVector(F, -(fh - fl))).toArray() };
+  }
+  return g;
+}
+const HOLDS = {
+  umbrella: (o) => {                              // a closed umbrella: a J handle, the shaft, the furled canopy, a tip
+    // ("shaft", "tip": their colours. Silver by default - but a pale shaft is lost on the white guide a sheet is drawn from, and a canopy the
+    // coat's own colour gives the image model nothing to tell the umbrella by: a dark shaft and tip mark where it starts and ends)
+    const g = new THREE.Group(), col = new THREE.Color(o.color || '#f2c21b'), dark = new THREE.Color(o.handle || '#5a3b22');
+    const L = (o.length || 0.85) / (o.size || 1.7);               // its length as a share of the figure's height
+    const mat = (c) => new THREE.MeshToonMaterial({ color: c, gradientMap: rampTex() });
+    const shaft = new THREE.Mesh(new THREE.CylinderGeometry(L * 0.012, L * 0.012, L * 0.95, 12), mat(new THREE.Color(o.shaft || '#d9d9d9'))); shaft.position.y = L * 0.475; g.add(shaft);
+    const canopy = new THREE.Mesh(new THREE.CylinderGeometry(L * 0.01, L * 0.055, L * 0.62, 16), mat(col)); canopy.position.y = L * 0.62; g.add(canopy);   // furled: thin at the tip
+    const band = new THREE.Mesh(new THREE.CylinderGeometry(L * 0.04, L * 0.04, L * 0.025, 16), mat(col.clone().multiplyScalar(0.8))); band.position.y = L * 0.5; g.add(band);
+    const tip = new THREE.Mesh(new THREE.ConeGeometry(L * 0.012, L * 0.06, 10), mat(new THREE.Color(o.tip || o.shaft || '#bdbdbd'))); tip.position.y = L * 0.97; g.add(tip);
+    const hook = new THREE.Mesh(new THREE.TorusGeometry(L * 0.05, L * 0.016, 10, 24, Math.PI), mat(dark)); hook.rotation.z = Math.PI; hook.position.set(L * 0.05, 0, 0); g.add(hook);
+    const grip = new THREE.Mesh(new THREE.CylinderGeometry(L * 0.018, L * 0.018, L * 0.12, 12), mat(dark)); grip.position.y = L * 0.06; g.add(grip);
+    g.userData.grip = { at: [0, L * 0.06, 0], r: L * 0.018 };       // where the handle's middle is, and its radius (figure units)
+    g.userData.reach = { tip: [0, L, 0], base: [0, L * 0.12, 0] };  // its far end and where the handle ends: what a swing's trail is drawn between
+    return g;
+  },
+  sword: (o) => {                                 // a sword as a plain STICK, like the mannequin that holds it (the user): one MAGENTA rod as long as
+    // the sword ("length", metres: a short sword 0.55, an arming sword 0.9, a greatsword 1.3), the fist round it `grip_len` from its end; the
+    // rest is where the blade goes. Magenta: steel grey is lost against the grey figure and the white paper, and no limb is magenta
+    const g = new THREE.Group(), u = 1 / (o.size || 1.7), L = (o.length || 0.9) * u, gl = (o.grip_len || 0.15) * u, r = 0.016 * u;
+    const rod = new THREE.Mesh(new THREE.CylinderGeometry(r, r, L, 14), new THREE.MeshToonMaterial({ color: new THREE.Color(o.color || '#d43cc8'), gradientMap: rampTex() }));
+    rod.position.y = L / 2; g.add(rod);
+    g.userData.grip = { at: [0, gl * 0.55, 0], r };                  // the fist on the handle's end of it
+    g.userData.reach = { tip: [0, L, 0], base: [0, gl, 0] };
+    return g;
+  },
+  pistol: (o) => {                                // a handgun: the slide and barrel along +y (the way the fingers point), the grip back from it along +x
+    if (o.model && PROPS[o.model]) return propHeld(o, 0.19);          // (its 3D model: props/pistol.glb)
+    const g = new THREE.Group(), q = new THREE.Group(), L = (o.length || 0.18) / (o.size || 1.7), col = new THREE.Color(o.color || '#2b2d33'), dark = new THREE.Color(o.handle || '#4a3526');
+    const mat = (c) => new THREE.MeshToonMaterial({ color: c, gradientMap: rampTex() });
+    const slide = new THREE.Mesh(new THREE.BoxGeometry(L * 0.2, L, L * 0.16), mat(col)); slide.position.set(-L * 0.1, L * 0.3, 0); q.add(slide);
+    const grip = new THREE.Mesh(new THREE.CylinderGeometry(L * 0.065, L * 0.065, L * 0.55, 12), mat(dark)); grip.position.set(L * 0.25, -L * 0.06, 0); grip.rotation.z = Math.PI / 2 + 0.25; q.add(grip);   // round and thin enough for the hand to close on
+    const guard = new THREE.Mesh(new THREE.BoxGeometry(L * 0.05, L * 0.3, L * 0.06), mat(col)); guard.position.set(L * 0.2, L * 0.16, 0); q.add(guard);
+    q.position.set(-L * 0.25, L * 0.06, 0); g.add(q);                // the middle of the grip at the origin: that is what the palm closes on
+    g.userData.grip = { at: [0, 0, 0], r: L * 0.065, hl: L * 0.25 };                 // the grip's radius (a thick box of a grip, the fingers could not get round: it is made thin instead)
+    return g;
+  },
+  watergun: (o) => {                              // a toy water pistol: a bright body and nozzle along +y, a tank on top, the grip back along +x
+    const g = new THREE.Group(), q = new THREE.Group(), L = (o.length || 0.2) / (o.size || 1.7), col = new THREE.Color(o.color || '#27a5e8'), hand = new THREE.Color(o.handle || '#ff7a1a'), tank = new THREE.Color(o.tank || '#58c66a');
+    const mat = (c) => new THREE.MeshToonMaterial({ color: c, gradientMap: rampTex() });
+    const body = new THREE.Mesh(new THREE.BoxGeometry(L * 0.22, L * 0.78, L * 0.18), mat(col)); body.position.set(-L * 0.11, L * 0.2, 0); q.add(body);
+    const nozzle = new THREE.Mesh(new THREE.CylinderGeometry(L * 0.05, L * 0.07, L * 0.22, 10), mat(hand)); nozzle.position.set(-L * 0.11, L * 0.7, 0); q.add(nozzle);
+    const tk = new THREE.Mesh(new THREE.CylinderGeometry(L * 0.13, L * 0.13, L * 0.36, 14), mat(tank)); tk.position.set(-L * 0.32, L * 0.12, 0); q.add(tk);
+    const grip = new THREE.Mesh(new THREE.CylinderGeometry(L * 0.065, L * 0.065, L * 0.5, 12), mat(hand)); grip.position.set(L * 0.22, -L * 0.06, 0); grip.rotation.z = Math.PI / 2 + 0.25; q.add(grip);   // round and thin enough for the hand to close on
+    const guard = new THREE.Mesh(new THREE.BoxGeometry(L * 0.05, L * 0.28, L * 0.06), mat(col)); guard.position.set(L * 0.2, L * 0.16, 0); q.add(guard);
+    q.position.set(-L * 0.22, L * 0.06, 0); g.add(q);                // the middle of the grip at the origin: that is what the palm closes on
+    g.userData.grip = { at: [0, 0, 0], r: L * 0.065, hl: L * 0.25 };                 // the grip's radius (a thick box of a grip, the fingers could not get round: it is made thin instead)
+    return g;
+  },
+};
+const CURL = [60, 75, 55];
+const _GUN = { grip: [0, 0, 0], left: [0, 180, 0] };                                 // the grip to the back, the barrel down the fingers
+const HOLD_GRIP = { pistol: _GUN, watergun: _GUN };   // a kind's own place in the hand: the grip to the back, the barrel down the fingers (the default suits a long thing held by its end)
+let _ramp = null;
+function rampTex() { if (_ramp) return _ramp; const s = new Uint8Array([90, 170, 255]); _ramp = new THREE.DataTexture(s, 3, 1, THREE.RedFormat); _ramp.minFilter = _ramp.magFilter = THREE.NearestFilter; _ramp.needsUpdate = true; return _ramp; }
+window.setHold = (kind, o = {}) => {
+  window.clearHold(); if (!kind || !HOLDS[kind]) return false;
+  if (o.on === 'back') {
+    // CARRIED ON THE BACK ("on": "back"): both hands are busy (a ladder) and the thing must not vanish. It lies across the back from over
+    // the right shoulder down to the left hip, fixed to the upper spine: its middle `back` figure heights behind the bone and `down`
+    // under it, leaning `tilt` degrees from upright. No hand closes on it.
+    const sp = bones.Spine2 || bones.Spine1 || bones.Spine; if (!sp || !sp.userData.restInv) return false;
+    const obj = HOLDS[kind](o); obj.traverse((m) => { if (m.isMesh) { m.userData.toon = m.material; m.userData.flat = flatMaterial(); m.frustumCulled = false; } });
+    const wrap = new THREE.Group(); wrap.add(obj); sp.add(wrap); root.updateMatrixWorld(true);
+    const ws = new THREE.Vector3(); sp.getWorldScale(ws); wrap.scale.setScalar(1 / ws.x);
+    const L = (o.length || 0.85) / (o.size || 1.7), tilt = (o.tilt ?? 32) * Math.PI / 180, dir = new THREE.Vector3(Math.sin(tilt), -Math.cos(tilt), 0);     // from the handle (up, at the right shoulder) to the tip
+    wrap.quaternion.copy(sp.userData.restInv).multiply(new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), dir));
+    wrap.position.copy(new THREE.Vector3(0, -(o.down ?? 0.05), -(o.back ?? 0.1)).addScaledVector(dir, -L * 0.5).applyQuaternion(sp.userData.restInv)).divideScalar(ws.x);
+    held = wrap; heldSide = 'Right'; heldCurl = null; window.holdInfo = { kind, on: 'back' }; root.updateMatrixWorld(true); return true;
+  }
+  const side = o.hand === 'left' ? 'Left' : 'Right', own = HOLD_GRIP[kind] || {}, flip = side === 'Left' ? -1 : 1;
+  const hand = bones[side + 'Hand'] || bones['mixamorig' + side + 'Hand']; if (!hand) return false;
+  const obj = HOLDS[kind](o); obj.traverse((m) => { if (m.isMesh) { m.userData.toon = m.material; m.userData.flat = flatMaterial(); m.frustumCulled = false; } });
+  const wrap = new THREE.Group(); wrap.add(obj); hand.add(wrap); root.updateMatrixWorld(true);
+  const ws = new THREE.Vector3(); hand.getWorldScale(ws); wrap.scale.setScalar(1 / ws.x);          // its size in the figure's units, whatever the bone's scale
+  const gr = o.grip || (side === 'Left' && own.left) || own.grip || [0, 0, 90];                    // (looked at in the renders, hand by hand: the two hand bones are not mirror images of each other)
+  const [rx, ry, rz] = gr.map((v) => v * Math.PI / 180); wrap.rotation.set(rx, ry, rz);
+  const [px, py, pz] = o.offset || (own.offset || [0, 0.08, 0.02]).map((v, i) => (i === 1 ? 1 : flip) * v);   // (the left palm faces the other way: x and z)
+  wrap.position.set(px / ws.x, py / ws.x, pz / ws.x);   // into the palm, in figure units
+  obj.position.y = -(o.slide || 0) * (o.length || 0.85) / (o.size || 1.7);
+  heldSide = side;
+  // THE HANDLE IN THE FIST. Where the fist is comes from the finger bones, not from a number: the handle's middle goes under the first
+  // joints of the fingers, on the palm's side of them by the handle's own half-thickness, and the fingers are bent just as far as
+  // it takes to go round a handle that thick (a thin one: a tight fist; a thick one: a looser hand, the handle still inside it).
+  const gp = obj.userData.grip;                                                                        // a thing with a handle says where it is and how thick; one without (a ball on the palm) leaves the hand open
+  const c = o.curl === undefined ? !!gp : o.curl;                                                      // false: an open hand; or the degrees at the three joints
+  const axis = o.curl_axis || [side === 'Left' ? -1 : 1, 0, 0], K = (f, k) => bones[`${side}Hand${f}${k}`];
+  let deg = Array.isArray(c) ? c : CURL, gpPlace = null; const each = {}, info = { kind, hand: side }; const m1 = K('Middle', 1), m2 = K('Middle', 2), i1 = K('Index', 1), p1 = K('Pinky', 1);
+  if (c && gp && m1 && m2 && m1.userData.restQ) {
+    const d = m2.position.clone().applyQuaternion(m1.userData.restQ).normalize();                       // the way the fingers point, in the hand's frame
+    const palm = new THREE.Vector3(...axis).applyQuaternion(m1.userData.restQ).normalize().cross(d).normalize();   // the way they bend: toward the palm
+    // ROUND IT, NOT THROUGH IT - WORKED OUT FINGER BY FINGER, TO THE FINGERTIP. Seen along the handle, the handle is a shape (a box
+    // a by b, or a circle) and a finger is three straight pieces of some thickness, starting at its own first joint. The handle is
+    // laid against the palm with its far edge just under the first joints. Then each joint, from the hand outward, is bent until its
+    // piece touches the handle - never further: so every piece lies ON it, and the fingertip ends on its surface, not inside it.
+    // (Bent by a fixed amount the fingers went through a thick grip; by one circle for all, the tips still sank in.)
+    const tf = (o.finger || 0.009) / ws.x, box = gp.half ? [(o.grip_half || gp.half)[0] / ws.x, (o.grip_half || gp.half)[1] / ws.x] : null, r = (o.grip_r || gp.r || 0) / ws.x;
+    const A = box ? box[0] : r, Bh = box ? box[1] : r;                                                  // its half-size along the fingers, and off the palm
+    const mid = i1 && p1 ? i1.position.clone().add(p1.position).multiplyScalar(0.5) : m1.position.clone();
+    if (!o.offset) wrap.position.copy(mid).addScaledVector(palm, Bh + tf).addScaledVector(d, tf - A);
+    obj.position.set(-gp.at[0], -gp.at[1] + obj.position.y, -gp.at[2]);                                 // (the handle's middle, not the thing's end, is what sits there)
+    const C = wrap.position, inside = (x, y) => box ? (Math.abs(x) < A + tf && Math.abs(y) < Bh + tf) : Math.hypot(x, y) < r + tf;
+    info.fingers = {}; gpPlace = { C: C.clone(), d, palm, A, Bh, tf };
+    if (!Array.isArray(c)) for (const f of FINGERS) {
+      const k1 = K(f, 1); if (!k1) continue;
+      // AS A FINGER BENDS: its three joints together, in a finger's own proportions (the first two about alike, the last about two
+      // thirds of the middle one) - until some piece of it touches the handle. Then the outer two go on together, then the last
+      // alone, each only as far as a finger can and never past its share. (Each joint bent by itself until it touched gave a
+      // finger straight at the hand, hooked 85° in the middle and straight again at the tip: on the handle, and not a hand.)
+      const rel = k1.position.clone().sub(C), x0 = rel.dot(d), y0 = rel.dot(palm), len = [2, 3, 4].map((k) => K(f, k) ? K(f, k).position.length() : 0);
+      const MAXJ = [90, 100, 70];
+      const hits = (ang) => { let x = x0, y = y0, phi = 0; for (let j = 0; j < 3; j++) { phi += ang[j] * Math.PI / 180; for (let s = 0.2; s <= 1.001; s += 0.1) if (inside(x + s * len[j] * Math.cos(phi), y + s * len[j] * Math.sin(phi))) return true; x += len[j] * Math.cos(phi); y += len[j] * Math.sin(phi); } return false; };
+      const tipOf2 = (ang) => { let x = x0, y = y0, phi = 0; for (let j = 0; j < 3; j++) { phi += ang[j] * Math.PI / 180; x += len[j] * Math.cos(phi); y += len[j] * Math.sin(phi); } return [x, y]; };
+      let out = [0, 0, 0];
+      const grow = (step) => { for (let q = 0; q < 200; q++) { const nx = step(out); if (!nx || nx.some((v, j) => v > MAXJ[j]) || hits(nx)) break; out = nx; } };
+      grow((a) => [a[0] + 0.9, a[1] + 1, a[2] + 0.67]);                                                // all three together
+      grow((a) => [a[0], a[1] + 1, a[2] + 0.67]);                                                      // the outer two
+      grow((a) => (a[2] + 1 <= 0.9 * a[1] ? [a[0], a[1], a[2] + 1] : null));                          // the tip, never more than its middle joint
+      out = out.map((v) => Math.round(v)); const [x, y] = tipOf2(out);
+      each[f] = out; info.fingers[f] = { deg: out, tip_off_surface: +((box ? Math.max(Math.abs(x) - A, Math.abs(y) - Bh) : Math.hypot(x, y) - r) * ws.x).toFixed(4) };
+    }
+  }
+  // A FINGER GOES WITH ITS NEIGHBOURS. One whose first joint starts against the handle cannot bend by this reckoning at all, and stayed
+  // out straight beside a closed fist: a finger bent much less than the others takes the bend of the one in the middle of them.
+  const done = FINGERS.filter((f) => each[f]);
+  if (done.length > 2) {
+    const mid = done.map((f) => each[f]).sort((p, q) => p[1] - q[1])[Math.floor(done.length / 2)];
+    for (const f of done) if (each[f][0] + each[f][1] < 0.7 * (mid[0] + mid[1])) { each[f] = mid.slice(); info.fingers[f] = { deg: each[f], as_neighbours: true, tip_off_surface: info.fingers[f].tip_off_surface }; }
+  }
+  heldCurl = c ? { deg, each, axis, thumb: o.thumb || [0, 20, 30], thumbQ: null } : null; window.holdInfo = info;
+  // THE THUMB ON THE OPPOSITE FACE (the user: "four fingers - handle - thumb, in that order: that is what holding is"). Reached joint
+  // by joint, each turned toward its place and held to what a thumb can do - not by a guessed bend.
+  if (heldCurl && gpPlace && !o.thumb) {
+    const { C, d, palm, A, Bh, tf } = gpPlace, T = [1, 2, 3].map((k) => K('Thumb', k)), tipB = K('Thumb', 4);
+    if (T[0] && T[1] && T[2]) {
+      curlFingers(); root.updateMatrixWorld(true);
+      const g = d.clone().cross(palm).normalize(), s1 = T[0].position.clone().sub(C).dot(g), hl = gp.hl ? gp.hl / ws.x : Infinity;
+      const rr = Math.max(A, Bh) + tf, W0 = (b) => hand.worldToLocal(b.getWorldPosition(new THREE.Vector3())).sub(C);
+      // FINGERS - HANDLE - THUMB: the handle is held BETWEEN them. The four fingers come round its far side; the thumb comes round the
+      // side opposite, on the OUTSIDE of the handle where it shows, its tip toward the fingertips. (Laid flat on the wrist-side face,
+      // between the handle and the heel of the hand, it looked broken and tucked into the fist - the user: "folded and rolled in".)
+      // Where ALONG the handle the thumb crosses is not free: its middle piece has one length, so its last joint can only be where
+      // that length reaches from the joint before it. (Aimed at a point it could not reach, the thumb stopped short, inside the handle.)
+      const L2 = T[2].position.length(), L3 = tipB ? tipB.position.length() : 0.8 * L2, th0 = (o.thumb_at === undefined ? 20 : o.thumb_at) * Math.PI / 180, jd = -rr * Math.cos(th0), jp = rr * Math.sin(th0), th1 = th0 + L3 / rr; let s = 0.6 * s1;   // round the handle from its wrist side: the last joint a little way round, the tip a thumb-end further
+      const place = () => { const t2 = W0(T[1]), rest = L2 * L2 - (jd - t2.dot(d)) ** 2 - (jp - t2.dot(palm)) ** 2; s = Math.max(-hl + tf, Math.min(hl - tf, rest > 0 ? t2.dot(g) + (t2.dot(g) < 0 ? 1 : -1) * Math.sqrt(rest) : s)); };
+      const at = (dd, pp) => hand.localToWorld(C.clone().addScaledVector(d, dd).addScaledVector(palm, pp).addScaledVector(g, s));
+      place(); let side = at(jd, jp), outer = at(-rr * Math.cos(th1), rr * Math.sin(th1));
+      const W = (b) => b.getWorldPosition(new THREE.Vector3());
+      const tipOf = () => tipB ? W(tipB) : W(T[2]).add(W(T[2]).sub(W(T[1])).multiplyScalar(0.8));
+      const lim = [70, 70, 85].map((x) => x * Math.PI / 180);          // the thumb turns most where it joins the hand
+      const aim = (j, from, to) => {                                                                     // joint j turned so that `from` heads for `to`, within what it can do
+        const b = T[j], pb = W(b), qw = new THREE.Quaternion().setFromUnitVectors(from().sub(pb).normalize(), to.clone().sub(pb).normalize());
+        const bw = b.getWorldQuaternion(new THREE.Quaternion()), pw = b.parent.getWorldQuaternion(new THREE.Quaternion());
+        b.quaternion.copy(pw.invert().multiply(qw).multiply(bw));
+        const ang = b.quaternion.angleTo(b.userData.restQ); if (ang > lim[j]) b.quaternion.copy(b.userData.restQ.clone().slerp(b.quaternion, lim[j] / ang));
+        b.updateMatrixWorld(true);
+      };
+      const co = (v) => { const l = hand.worldToLocal(v.clone()).sub(C); return [l.dot(d), l.dot(palm), l.dot(g)].map((x) => +(x / Math.max(A, Bh)).toFixed(2)); };   // along the fingers, off the palm, along the handle - in handle radii
+      info.thumb_rest = { t1: co(W(T[0])), t2: co(W(T[1])), t3: co(W(T[2])), tip: co(tipOf()), want_joint: co(side), want_tip: co(outer), index1: co(W(K('Index', 1))), tf: +(tf / Math.max(A, Bh)).toFixed(2) };
+      for (let it = 0; it < 40; it++) { aim(1, () => W(T[2]), side); aim(0, () => W(T[2]), side); place(); side = at(jd, jp); }   // the last joint to the handle's near side...
+      outer = at(-rr * Math.cos(th1), rr * Math.sin(th1));
+      for (let it = 0; it < 4; it++) aim(2, tipOf, outer);                                               // ...then the tip round onto its outer face
+      // how near the thumb's two end pieces come to the handle's middle line (under 1: inside it)
+      const Cw = at(0, 0), gw = hand.localToWorld(C.clone().add(g)).sub(hand.localToWorld(C.clone())).normalize(), unit = hand.localToWorld(C.clone().add(d)).sub(hand.localToWorld(C.clone())).length();
+      let clear = Infinity; const pts = [W(T[1]), W(T[2]), tipOf()];
+      for (let k = 0; k < 2; k++) for (let u = 0.3; u <= 1.001; u += 0.1) { const v = pts[k].clone().lerp(pts[k + 1], u).sub(Cw); v.addScaledVector(gw, -v.dot(gw)); clear = Math.min(clear, v.length() / unit / Math.max(A, Bh)); }
+      info.thumb = { joint_to_side: +(W(T[2]).distanceTo(side) / unit * ws.x).toFixed(4), tip_to_outer: +(tipOf().distanceTo(outer) / unit * ws.x).toFixed(4), nearest_to_middle_in_radii: +clear.toFixed(2) };
+      info.thumb_got = { t2: co(W(T[1])), t3: co(W(T[2])), tip: co(tipOf()) };
+      heldCurl.thumbQ = T.map((b) => b.quaternion.clone());
+    }
+  }
+
+  held = wrap; held.userData.kind = kind; curlFingers(); return true;
+};
+// THE HOLDING HAND, CLOSE: views from all round it, with the thing and without - the grip is a few pixels in a frame, and whether the
+// fingers and the thumb lie round the handle can only be seen from near (charpipe.py lays them out as render/hand-<name>.png).
+window.handShots = (clipName, t, yaws, pitch = 20, view = 0.16) => {
+  if (!held) return [];
+  const before = Object.values(bones).map((b) => [b, b.quaternion.clone(), b.position.clone()]);      // (put back after: the mixer does not write a bone whose value it thinks it set already - the arms stayed out in the next frame)
+  mixer.stopAllAction(); for (const b of Object.values(bones)) if (b.userData.restQ) b.quaternion.copy(b.userData.restQ);   // the pose the model was made in: the arms out from the body, so the hand can be seen from every side
+  root.rotation.y = 0; curlFingers(); root.updateMatrixWorld(true);
+  const c = held.getWorldPosition(new THREE.Vector3()), keep = [cam.left, cam.right, cam.top, cam.bottom], out = [];
+  cam.left = -view / 2; cam.right = view / 2; cam.top = view / 2; cam.bottom = -view / 2;
+  for (const show of [true, false]) for (const yw of yaws) {
+    const y = yw * Math.PI / 180, p = (yw >= 1000 ? (yw === 1000 ? 80 : -70) : pitch) * Math.PI / 180; held.visible = show;   // (1000: from above, 1001: from below)
+    cam.position.set(c.x + 5 * Math.cos(p) * Math.sin(y), c.y + 5 * Math.sin(p), c.z + 5 * Math.cos(p) * Math.cos(y)); cam.lookAt(c); cam.updateProjectionMatrix();
+    renderer.render(scene, cam); out.push(renderer.domElement.toDataURL('image/png'));
+  }
+  held.visible = true; [cam.left, cam.right, cam.top, cam.bottom] = keep; for (const [b, q, p] of before) { b.quaternion.copy(q); b.position.copy(p); } root.updateMatrixWorld(true); aim(); return out;
+};
+window.clearHold = () => { if (held && held.parent) held.parent.remove(held); if (held && heldCurl) openFingers(); held = null; heldCurl = null; };
+// ---- seated -------------------------------------------------------------------------------------------------------------------------
+// The standing pose (the idle clip's first frame) bent into sitting: the thighs forward to level (hip `hipDeg`), the shins back down
+// (knee `kneeDeg`), the upper arms a little forward and the forearms bent so the hands rest on the thighs; the figure then lowered
+// until the feet are on the ground - the seat is where the thighs' undersides are (window.seatInfo: its height and its point on the
+// picture). A real chair's height differs: `seatH` (in the figure's heights, 0 = keep the feet on the ground) lifts or sinks the hips
+// and the feet hang or rest as they will.
+const turnBone = (name, axisWorld, deg) => {
+  const b = bones[name]; if (!b || !deg) return; b.parent.updateWorldMatrix(true, false);
+  const ax = axisWorld.clone().applyQuaternion(b.parent.getWorldQuaternion(new THREE.Quaternion()).invert()).normalize();
+  b.quaternion.premultiply(new THREE.Quaternion().setFromAxisAngle(ax, deg * Math.PI / 180)); root.updateMatrixWorld(true);
+};
+const meshBox = () => { const bx = new THREE.Box3(); root.updateMatrixWorld(true);
+  root.traverse((o) => { if (o.isSkinnedMesh) { const P = o.geometry.attributes.position, v = new THREE.Vector3();
+    for (let i = 0; i < P.count; i += 3) { v.fromBufferAttribute(P, i); o.applyBoneTransform(i, v); v.applyMatrix4(o.matrixWorld); bx.expandByPoint(v); } } });
+  return bx; };
+window.sitFrames = (dir, head, up = 0, wide = 1, o = {}, shadows = false) => {
+  const hipDeg = o.hip ?? 88, kneeDeg = o.knee ?? 88, armDeg = o.arm ?? 10, elbowDeg = o.elbow ?? 50, sign = o.sign ?? 1;
+  window.shadowShots = [];
+  root.rotation.y = 0; root.position.set(0, 0, 0);
+  mixer.stopAllAction(); const clip = clips.find((c) => c.name === 'idle') || clips[0]; mixer.clipAction(clip).play(); mixer.setTime(0);
+  root.updateMatrixWorld(true); shoulders(up, wide); root.updateMatrixWorld(true);
+  const right = new THREE.Vector3(-1, 0, 0);                                   // (the figure faces +z before it is turned)
+  for (const s of ['Left', 'Right']) {
+    turnBone(`${s}UpLeg`, right, sign * hipDeg); turnBone(`${s}Leg`, right, -sign * kneeDeg); turnBone(`${s}Foot`, right, sign * 0);
+    turnBone(`${s}Arm`, right, sign * armDeg); turnBone(`${s}ForeArm`, right, sign * elbowDeg);
+  }
+  headUp(head);
+  // the feet on the ground (where it stood: turning about the same point as the walk)
+  let bx = meshBox(); const hp = new THREE.Vector3();
+  root.position.set(0, -bx.min.y, 0); root.updateMatrixWorld(true);
+  // the seat: the lowest point of the body between the knees and the hips (the thighs' undersides) - its height and its middle
+  const lk = new THREE.Vector3(), rk = new THREE.Vector3(); bones.LeftLeg.getWorldPosition(lk); bones.RightLeg.getWorldPosition(rk); hips.getWorldPosition(hp);
+  // (from the thigh bones, not the mesh: a coat's hem or a skirt hangs below them)
+  const lu = new THREE.Vector3(), ru = new THREE.Vector3(); bones.LeftUpLeg.getWorldPosition(lu); bones.RightUpLeg.getWorldPosition(ru);
+  let seatY = (lu.y + ru.y + lk.y + rk.y) / 4 - (o.thigh ?? 0.05);
+  const knee = ((lk.z + rk.z) / 2 - (lu.z + ru.z) / 2) + (o.thigh ?? 0.05);        // how far the knees' front is ahead of the hips (figure heights)
+  if (o.seatH) { root.position.y += o.seatH - seatY; seatY = o.seatH; root.updateMatrixWorld(true); }
+  root.rotation.y = FACING[dir] * Math.PI / 180; root.updateMatrixWorld(true);
+  hips.getWorldPosition(hp);
+  const sp = new THREE.Vector3(hp.x, seatY, hp.z).project(cam);
+  window.seatInfo = { seatY: +seatY.toFixed(4), knee: +knee.toFixed(4), seat: [+(0.5 + sp.x / 2).toFixed(4), +(0.5 - sp.y / 2).toFixed(4)] };
+  renderer.render(scene, cam); const out = renderer.domElement.toDataURL('image/png');
+  if (shadows) {
+    root.traverse((m) => { if (m.isMesh) m.material = m.userData.flat; });
+    SH_U.value.set(SHADOW[0], SHADOW[1]); renderer.render(scene, cam); window.shadowShots.push(renderer.domElement.toDataURL('image/png'));          // (seated: the one hard shape - seat.py makes the shadow with the chair's)
+    // every pixel's height above the ground (in the figure's heights, up to VIEW_H) as 16 bits, red high, green low - for working out
+    // what of a chair stands in front of the sitter (seat.py)
+    const hm = new THREE.ShaderMaterial({ uniforms: { uTop: { value: VIEW_H } }, side: THREE.DoubleSide,
+      vertexShader: '#include <common>\n#include <skinning_pars_vertex>\nvarying float vY; void main() {\n#include <skinbase_vertex>\n#include <begin_vertex>\n#include <skinning_vertex>\n vec4 w = modelMatrix * vec4(transformed, 1.0); vY = w.y; gl_Position = projectionMatrix * viewMatrix * w; }',
+      fragmentShader: 'uniform float uTop; varying float vY; void main() { float v = clamp(vY / uTop, 0.0, 1.0) * 65535.0; gl_FragColor = vec4(floor(v / 256.0) / 255.0, mod(v, 256.0) / 255.0, 0.0, 1.0); }' });
+    root.traverse((m) => { if (m.isMesh) m.material = hm; });
+    renderer.render(scene, cam); window.heightShot = renderer.domElement.toDataURL('image/png');
+    root.traverse((m) => { if (m.isMesh) m.material = m.userData.toon; });
+  }
+  root.position.set(0, 0, 0);
+  return out;
+};
+// ---- four-legged animals ------------------------------------------------------------------------------------------------------------
+// Tripo's quadruped rig of a cat had its leg joints in place but no backbone, a hind thigh named "Spine", the shoulders hanging off the
+// neck, once a fifth foot; its only animal clip is a walk. So an animal gets a skeleton found from its mesh alone (a static model, no rig
+// bought): the four legs from where the mesh meets the ground, the belly between them, the back along the top, the head forward and up,
+// the tail behind - then a walk driven here (the lateral sequence of a cat or a dog).
+const bend = (name, deg) => {          // turn a bone about the animal's own side axis
+  const b = bones[name]; if (!b || !deg) return;
+  const right = new THREE.Vector3(-1, 0, 0).applyQuaternion(root.getWorldQuaternion(new THREE.Quaternion()));
+  b.parent.updateWorldMatrix(true, false);
+  const axis = right.clone().applyQuaternion(b.parent.getWorldQuaternion(new THREE.Quaternion()).invert()).normalize();
+  b.quaternion.premultiply(new THREE.Quaternion().setFromAxisAngle(axis, deg * Math.PI / 180)); root.updateMatrixWorld(true);
+};
+const swayBone = (name, deg) => {      // turn a bone about the up axis (the tail swinging side to side)
+  const b = bones[name]; if (!b || !deg) return; b.parent.updateWorldMatrix(true, false);
+  const ax = new THREE.Vector3(0, 1, 0).applyQuaternion(b.parent.getWorldQuaternion(new THREE.Quaternion()).invert()).normalize();
+  b.quaternion.premultiply(new THREE.Quaternion().setFromAxisAngle(ax, deg * Math.PI / 180)); root.updateMatrixWorld(true);
+};
+let rest = {};
+// a mannequin ("mannequin": true): the model with its picture taken off - a pose to draw another design on. Pale grey all over, the limbs
+// of its right side warm and of its left side cool, so that which limb is the near one can be read in every frame - and every limb its
+// own colour: a person's arms red and blue and legs yellow and green, an animal's fore legs red and blue and hind legs yellow and green
+// (the user: with an arm and a leg of one colour, an arm swung over the thigh of its side ran into it - "blue on blue"; seen from the
+// front an animal's fore and hind leg of one side overlap the same way). An animal's tail is taken off.
+window.setPlain = () => {
+  const ramp = new THREE.DataTexture(new Uint8Array([90, 160, 230]), 3, 1, THREE.RedFormat); ramp.minFilter = ramp.magFilter = THREE.NearestFilter; ramp.needsUpdate = true;
+  const GREY = [0.52, 0.54, 0.58], SIDE = { R: [0.78, 0.20, 0.17], L: [0.16, 0.34, 0.80] }, LEG = { R: [0.96, 0.74, 0.12], L: [0.14, 0.62, 0.30] };
+  root.traverse((o) => {
+    if (!o.isMesh || !o.userData.toon || o.userData.eye) return;
+    const g = o.geometry, si = g.attributes.skinIndex, sw = g.attributes.skinWeight, n = g.attributes.position.count, col = new Float32Array(n * 3);
+    const names = o.isSkinnedMesh ? o.skeleton.bones.map((b) => Object.keys(bones).find((k) => bones[k] === b) || b.name || '') : [];
+    for (let i = 0; i < n; i++) {
+      const c = [0, 0, 0];
+      for (let k = 0; k < 4; k++) {
+        const w = si ? sw.getComponent(i, k) : (k ? 0 : 1), nm = si ? names[si.getComponent(i, k)] : '';
+        const m = /^(sh|el|wr|ft|hip|kn|hk|hp|ht)([LR])$/.exec(nm), h = /(Left|Right)(Arm|ForeArm|Hand|UpLeg|Leg|Foot|ToeBase)/.exec(nm);      // an animal's legs; a person's arms and legs (Mixamo's names)
+        const rgb = m ? (/^(sh|el|wr|ft)$/.test(m[1]) ? SIDE : LEG)[m[2]] : h ? (/Arm|Hand/.test(h[2]) ? SIDE : LEG)[h[1][0]] : GREY; for (let j = 0; j < 3; j++) c[j] += w * rgb[j];
+      }
+      col.set(c, i * 3);
+    }
+    g.setAttribute('color', new THREE.BufferAttribute(col, 3));
+    o.material = o.userData.toon = new THREE.MeshToonMaterial({ color: 0xffffff, vertexColors: true, gradientMap: ramp });
+  });
+  // no tail: drawn from a mannequin with a tail, a stag with a short scut came out with a wolf's brush - the tail is the design's own business
+  if (bones.t0) { bones.t0.scale.setScalar(0.001); root.updateMatrixWorld(true); }
+  plainEyes();
+};
+// ITS EYES: two small black dots carried with the head - the one mark of which way the face looks. A bald head is round all over: the rain
+// girl's recovery from a spinning cut, her BACK to the viewer in the 3D, came back drawn face up and leaning back (the user: "the mannequin has
+// no front and back - would a dot on it tell?"; then "on every mannequin"). A person's on the front of the face - where neither shows, the
+// face is turned away; an animal's one on each side of its head, where the muzzle meets the skull.
+function plainEyes() {
+  const person = !!(bones.Head && (bones.LeftArm || bones.RightArm)), H = person ? bones.Head : bones.head, E = bones.headEnd;
+  if (!H || H.userData.eyes || (person ? !H.userData.fwd : !E)) return;
+  root.updateMatrixWorld(true);
+  const q = H.getWorldQuaternion(new THREE.Quaternion()), O = H.getWorldPosition(new THREE.Vector3());
+  // (an animal: forward is from the back of its skull to its nose, level; up is up)
+  const f = person ? H.userData.fwd.clone().applyQuaternion(q).normalize() : E.getWorldPosition(new THREE.Vector3()).sub(O).setY(0).normalize();
+  const u = person ? new THREE.Vector3(0, 1, 0).applyQuaternion(H.userData.restInv).applyQuaternion(q).normalize() : new THREE.Vector3(0, 1, 0);
+  const r = new THREE.Vector3().crossVectors(u, f).normalize(), P = [], v = new THREE.Vector3();
+  root.traverse((o) => {                       // the head's own skin (at least half of it on the head - the jaw is shared with the neck): along the face (f), up (u), across (r)
+    if (!o.isSkinnedMesh || !o.geometry.attributes.skinIndex) return;
+    const g = o.geometry, si = g.attributes.skinIndex, sw = g.attributes.skinWeight, X = g.attributes.position, hd = o.skeleton.bones.map((b) => b === H || b.parent === H);
+    for (let i = 0; i < X.count; i++) {
+      let w = 0; for (let k = 0; k < 4; k++) if (hd[si.getComponent(i, k)]) w += sw.getComponent(i, k);
+      if (w < 0.5) continue;
+      v.fromBufferAttribute(X, i); o.applyBoneTransform(i, v); v.applyMatrix4(o.matrixWorld).sub(O); P.push([v.dot(f), v.dot(u), v.dot(r)]);
+    }
+  });
+  if (P.length < 50) return;
+  const mat = new THREE.MeshBasicMaterial({ color: 0x111111 });
+  // an eye is a FLAT disc lying on the skin, not a ball (the user: a round one stood out of the face seen from the side - "it could be read
+  // as something else"): at the skin's own place under it (a, b, c), turned to face out from the head's middle (mid), sunk all but a sliver
+  const eye = (R, a, b, c, mid) => {
+    const S = O.clone().addScaledVector(f, a).addScaledVector(u, b).addScaledVector(r, c), n = S.clone().sub(O.clone().addScaledVector(f, mid[0]).addScaledVector(u, mid[1]).addScaledVector(r, mid[2])).normalize();
+    const g = new THREE.SphereGeometry(R, 20, 10); g.scale(1, 1, 0.22);
+    const e = new THREE.Mesh(g, mat); e.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, 1), n); e.position.copy(S).addScaledVector(n, -0.12 * R);
+    e.userData.toon = mat; e.userData.flat = flatMaterial(); e.userData.eye = true; e.frustumCulled = false; H.attach(e); };
+  // the skin's depth along `axis` (0: forward, 2: across, by `sd`) at (b, c) or (a, b): the outermost point near it, the window widened till it has some
+  const skin = (k, x, y, ix, iy, s, hw) => { for (const w of [0.03, 0.05, 0.08]) { const near = P.filter((p) => Math.abs(p[ix] - x) < w * hw && Math.abs(p[iy] - y) < w * hw);
+    if (near.length > 2) return near.reduce((m, p) => Math.max(m, s * p[k]), -1e9) * s; } return null; };
+  if (!person) {          // halfway from the back of the head to the nose, about two thirds of the way up the head there, on its side
+    let a0 = 1e9, a1 = -1e9; for (const p of P) { a0 = Math.min(a0, p[0]); a1 = Math.max(a1, p[0]); }
+    const L = a1 - a0, ae = a0 + 0.5 * L, sl = P.filter((p) => Math.abs(p[0] - ae) < 0.06 * L);
+    let lo = 1e9, hi = -1e9; for (const p of sl) { lo = Math.min(lo, p[1]); hi = Math.max(hi, p[1]); }
+    // small and round (the user: the wolf's eye "looks wrong", the stag's a slanted black smear): sized by the head's LENGTH, which a fit does not
+    // stretch - by its height a stag's head, stretched up with its neck, got an eye twice as big - and facing straight out to the side (from the
+    // slice's middle at the eye's own height), so seen from the side it is a dot, not a disc tipped up into a streak
+    const be = lo + 0.62 * (hi - lo), R = Math.min(0.05 * L, 0.1 * (hi - lo));
+    for (const sd of [-1, 1]) { const c = skin(2, ae, be, 0, 1, sd, hi - lo); if (c !== null) eye(R, ae, be, c, [ae, be, 0]); }
+    H.userData.eyes = true; root.updateMatrixWorld(true); return;
+  }
+  let b0 = 1e9, b1 = -1e9; for (const p of P) { b0 = Math.min(b0, p[1]); b1 = Math.max(b1, p[1]); }
+  // the eyes 0.42 of the way up from the chin, level with the top of the ear (a child's are under the middle; at the skin all on the head's
+  // middle they sat on the forehead - the user: "marked a little high")
+  const hh = b1 - b0, be = b0 + 0.42 * hh, band = P.filter((p) => Math.abs(p[1] - be) < 0.06 * hh), half = band.reduce((m, p) => Math.max(m, Math.abs(p[2])), 0);
+  const R = 0.055 * hh;
+  for (const sd of [-1, 1]) {
+    const ce = sd * 0.32 * half, a = skin(0, be, ce, 1, 2, 1, hh);
+    if (a !== null) eye(R, a, be, ce, [a - 0.5 * hh, be, 0]);
+  }
+  H.userData.eyes = true; root.updateMatrixWorld(true);
+}
+
+window.loadQuad = async (url, pitch = 30, light = 'right') => {
+  if (light === 'left') SHADOW = [0.42, -0.78];
+  PITCH = pitch * Math.PI / 180; aim();
+  const g = await new GLTFLoader().loadAsync(url); g.scene.updateMatrixWorld(true);
+  // every mesh's triangles in world space, one geometry (a group per material)
+  const geos = [], mats = [], v = new THREE.Vector3();
+  g.scene.traverse((o) => {
+    if (!o.isMesh) return;
+    const gg = o.geometry.clone(), P0 = gg.attributes.position;
+    for (let i = 0; i < P0.count; i++) { v.fromBufferAttribute(o.geometry.attributes.position, i); if (o.isSkinnedMesh) o.applyBoneTransform(i, v); v.applyMatrix4(o.matrixWorld); P0.setXYZ(i, v.x, v.y, v.z); }
+    for (const k of Object.keys(gg.attributes)) if (!['position', 'uv'].includes(k)) gg.deleteAttribute(k);
+    if (!gg.attributes.uv) gg.setAttribute('uv', new THREE.Float32BufferAttribute(new Float32Array(P0.count * 2), 2));
+    geos.push(gg.index ? gg : gg); mats.push(Array.isArray(o.material) ? o.material[0] : o.material);
+  });
+  let geo = geos.length > 1 ? mergeGeometries(geos.map((x) => x.index ? x.toNonIndexed() : x), true) : geos[0];
+  // which way it faces: the long axis is the body's; the head's end is the one whose top is broad (ears, a head), the tail's thin
+  let box = new THREE.Box3().setFromBufferAttribute(geo.attributes.position); const P = geo.attributes.position;
+  const ex = box.max.x - box.min.x, ez = box.max.z - box.min.z, longX = ex > ez, H0 = box.max.y - box.min.y;
+  const U = (i) => longX ? P.getX(i) : P.getZ(i), Sd = (i) => longX ? P.getZ(i) : P.getX(i);
+  const u0 = longX ? box.min.x : box.min.z, u1 = longX ? box.max.x : box.max.z, L0 = u1 - u0;
+  const spread = (lo, hi) => { let a = 1e9, b = -1e9, n = 0;
+    for (let i = 0; i < P.count; i++) { const u = U(i); if (u >= lo && u <= hi && P.getY(i) > box.min.y + 0.55 * H0) { const s = Sd(i); a = Math.min(a, s); b = Math.max(b, s); n++; } }
+    return n ? (b - a) : 0; };
+  const headPlus = spread(u1 - 0.22 * L0, u1) >= spread(u0, u0 + 0.22 * L0);
+  const yaw = longX ? (headPlus ? -90 : 90) : (headPlus ? 0 : 180);
+  geo.applyMatrix4(new THREE.Matrix4().makeRotationY(yaw * Math.PI / 180));
+  box = new THREE.Box3().setFromBufferAttribute(geo.attributes.position);
+  const S = 0.72 / Math.max(box.max.y - box.min.y, box.max.z - box.min.z);       // the bigger of height and length 0.72: room for its shadow
+  // (at 1 a cat with its tail up threw its shadow past the picture's edge)
+  geo.applyMatrix4(new THREE.Matrix4().makeTranslation(-(box.min.x + box.max.x) / 2, -box.min.y, -(box.min.z + box.max.z) / 2));
+  geo.applyMatrix4(new THREE.Matrix4().makeScale(S, S, S)); geo.computeVertexNormals();
+  box = new THREE.Box3().setFromBufferAttribute(geo.attributes.position);
+  let H = box.max.y; const cx = 0, n = P.count;
+  const Y = (i) => P.getY(i), X = (i) => P.getX(i), Z = (i) => P.getZ(i);
+  // "fit" (a mannequin given another animal's build): its legs, the depth of its body and the reach of its neck stretched or shrunk to the
+  // proportions asked for - each a ratio to the distance between the fore and the hind feet - before its skeleton is looked for. Drawn on
+  // a dog's mannequin as it was, a boar, a stag and a salamander all came out with a dog's legs.
+  window.quadFitted = null;
+  if (window.quadFit) {
+    const fit = window.quadFit; let z0 = 1e9, z1 = -1e9;
+    for (let i = 0; i < n; i++) if (Y(i) < 0.1 * H) { z0 = Math.min(z0, Z(i)); z1 = Math.max(z1, Z(i)); }
+    const zf0 = z1 - 0.15 * (z1 - z0), zh0 = z0 + 0.15 * (z1 - z0), wb = zf0 - zh0, zm = (zf0 + zh0) / 2;
+    let be = 1e9, bk = -1e9, nz = -1e9, ny = 0;                     // its belly, its back over the middle, its nose
+    for (let i = 0; i < n; i++) {
+      const x = X(i), y = Y(i), z = Z(i);
+      if (Math.abs(x) < 0.08 && z > zh0 + 0.25 * wb && z < zf0 - 0.25 * wb) be = Math.min(be, y);
+      if (Math.abs(x) < 0.08 && Math.abs(z - zm) < 0.03) bk = Math.max(bk, y);
+      if (z > nz) { nz = z; ny = y; }
+    }
+    const lim = (v) => Math.min(2.5, Math.max(0.25, v));
+    const a = fit.leg ? lim(fit.leg * wb / be) : 1, b = fit.body ? lim(fit.body * wb / (bk - be)) : 1;
+    const c = ny - bk > 0.02 ? (fit.nose_up > 0.03 ? lim(fit.nose_up * wb / (ny - bk)) : 0.3) : b;   // (a head carried under the back's line, a boar's: the neck as low as it goes - stretched with the body it stood up like a giraffe's)
+    const d = fit.nose_out > 0.03 && nz - zf0 > 0.02 ? lim(fit.nose_out * wb / (nz - zf0)) : 1;
+    for (let i = 0; i < n; i++) {
+      const y = Y(i), z = Z(i);
+      P.setY(i, y < be ? y * a : y < bk ? be * a + (y - be) * b : be * a + (bk - be) * b + (y - bk) * c);
+      if (z > zf0) P.setZ(i, zf0 + (z - zf0) * d);
+    }
+    P.needsUpdate = true; box = new THREE.Box3().setFromBufferAttribute(P);
+    const S2 = 0.72 / Math.max(box.max.y - box.min.y, box.max.z - box.min.z);
+    geo.applyMatrix4(new THREE.Matrix4().makeTranslation(-(box.min.x + box.max.x) / 2, -box.min.y, -(box.min.z + box.max.z) / 2));
+    geo.applyMatrix4(new THREE.Matrix4().makeScale(S2, S2, S2)); geo.computeVertexNormals();
+    box = new THREE.Box3().setFromBufferAttribute(P); H = box.max.y;
+    window.quadFitted = { leg: +a.toFixed(2), body: +b.toFixed(2), neck: +c.toFixed(2), reach: +d.toFixed(2) };
+  }
+  // the four feet: what touches the ground, in four clusters (fore / hind by z, left / right by x - the animal faces +z, its left is +x)
+  const low = []; for (let i = 0; i < n; i++) if (Y(i) < 0.1 * H) low.push(i);
+  let lz0 = 1e9, lz1 = -1e9, lx = 0; for (const i of low) { lz0 = Math.min(lz0, Z(i)); lz1 = Math.max(lz1, Z(i)); lx = Math.max(lx, Math.abs(X(i))); }
+  let C = [[lx / 2, lz1 - 0.15 * (lz1 - lz0)], [-lx / 2, lz1 - 0.15 * (lz1 - lz0)], [lx / 2, lz0 + 0.15 * (lz1 - lz0)], [-lx / 2, lz0 + 0.15 * (lz1 - lz0)]];
+  for (let it = 0; it < 12; it++) {
+    const acc = C.map(() => [0, 0, 0]);
+    for (const i of low) { let best = 0, bd = 1e9; C.forEach((c, k) => { const d = (X(i) - c[0]) ** 2 + (Z(i) - c[1]) ** 2; if (d < bd) { bd = d; best = k; } }); acc[best][0] += X(i); acc[best][1] += Z(i); acc[best][2]++; }
+    C = C.map((c, k) => acc[k][2] ? [acc[k][0] / acc[k][2], acc[k][1] / acc[k][2]] : c);
+  }
+  const feet = { LF: C[0], RF: C[1], LH: C[2], RH: C[3] };
+  // the belly: the lowest of the body between the legs, along the middle; the back's top along z
+  const zf = (feet.LF[1] + feet.RF[1]) / 2, zh = (feet.LH[1] + feet.RH[1]) / 2;
+  let belly = 1e9; for (let i = 0; i < n; i++) if (Math.abs(X(i)) < 0.08 && Z(i) > zh + 0.25 * (zf - zh) && Z(i) < zf - 0.25 * (zf - zh)) belly = Math.min(belly, Y(i));
+  if (belly > 0.8 * H) belly = 0.45 * H;
+  const topAt = (z) => { let t = -1e9; for (let i = 0; i < n; i++) if (Math.abs(Z(i) - z) < 0.02 && Math.abs(X(i)) < 0.08) t = Math.max(t, Y(i)); return t > -1e8 ? t : belly + 0.2; };
+  // a leg's line at a height: the middle of the leg's own vertices there (near its foot, under the belly)
+  const R = 0.35 * Math.min(Math.abs(feet.LF[0] - feet.RF[0]), Math.abs(feet.LF[1] - feet.LH[1]));
+  const at = (f, y) => { let sx = 0, sz = 0, k = 0;
+    for (let i = 0; i < n; i++) if (Math.abs(Y(i) - y) < 0.025 && (X(i) - f[0]) ** 2 + (Z(i) - f[1]) ** 2 < (R * 1.6) ** 2) { sx += X(i); sz += Z(i); k++; }
+    return k ? new THREE.Vector3(sx / k, y, sz / k) : new THREE.Vector3(f[0], y, f[1]); };
+  const J = {}, put = (name, p, par) => { J[name] = [p, par]; };
+  const fore = (s) => { const f = feet[s + 'F']; const sh = at(f, belly); sh.y = belly + 0.3 * (topAt(sh.z) - belly); sh.z -= 0.02;
+    return { sh, el: at(f, 0.55 * belly), wr: at(f, 0.12 * belly), ft: at(f, 0.12 * belly).add(new THREE.Vector3(0, -0.08 * belly, 0.06)) }; };
+  const hind = (s) => { const f = feet[s + 'H']; const hip = at(f, belly); hip.y = belly + 0.3 * (topAt(hip.z) - belly);
+    const kn = at(f, 0.7 * belly); kn.z += 0.03; return { hip, kn, hk: at(f, 0.3 * belly), hp: at(f, 0.06 * belly), ht: at(f, 0.06 * belly).add(new THREE.Vector3(0, -0.03 * belly, 0.07)) }; };
+  const lf = fore('L'), rf = fore('R'), lh = hind('L'), rh = hind('R');
+  const mid = (a, b, t = 0.5) => a.clone().lerp(b, t);
+  const pelvis = mid(lh.hip, rh.hip); pelvis.y += 0.02; pelvis.x = cx;
+  const chest = mid(lf.sh, rf.sh); chest.y = Math.max(chest.y, pelvis.y - 0.04); chest.x = cx;
+  const backY = (z, base) => Math.min(base + 0.12, Math.max(base, topAt(z) - 0.16 * (topAt(z) - belly)));
+  const lumbar = mid(pelvis, chest, 0.33), back = mid(pelvis, chest, 0.66); lumbar.y = backY(lumbar.z, lumbar.y); back.y = backY(back.z, back.y);
+  // the head: forward of the forelegs and up; its pivot at the back of the skull, its end at the nose
+  const neck = new THREE.Vector3(cx, chest.y + 0.35 * (topAt(chest.z + 0.06) - chest.y), chest.z + 0.06);
+  let hs = new THREE.Vector3(), hn = 0, nose = null, hv = new THREE.Vector3();
+  for (let i = 0; i < n; i++) { hv.fromBufferAttribute(P, i); if (hv.y > neck.y && hv.z > neck.z - 0.02 && Math.abs(hv.x) < 0.2) { hs.add(hv); hn++; if (!nose || hv.z > nose.z) nose = hv.clone(); } }
+  hs.divideScalar(Math.max(1, hn)); if (!nose) nose = neck.clone().add(new THREE.Vector3(0, 0.05, 0.15));
+  put('pelvis', pelvis, null); put('lumbar', lumbar, 'pelvis'); put('back', back, 'lumbar'); put('chest', chest, 'back'); put('neck', neck, 'chest');
+  put('head', new THREE.Vector3(cx, hs.y, hs.z - 0.04), 'neck'); put('headEnd', new THREE.Vector3(cx, nose.y, nose.z), 'head');
+  for (const [s, f, h] of [['L', lf, lh], ['R', rf, rh]]) {
+    put('sh' + s, f.sh, 'chest'); put('el' + s, f.el, 'sh' + s); put('wr' + s, f.wr, 'el' + s); put('ft' + s, f.ft, 'wr' + s);
+    put('hip' + s, h.hip, 'pelvis'); put('kn' + s, h.kn, 'hip' + s); put('hk' + s, h.hk, 'kn' + s); put('hp' + s, h.hp, 'hk' + s); put('ht' + s, h.ht, 'hp' + s);
+  }
+  // the tail: what lies behind the rump and above the hind paws, in five steps out from its root
+  const rump = Math.min(lh.hp.z, rh.hp.z) - 0.1, tv = [];
+  for (let i = 0; i < n; i++) if (Z(i) < rump && Y(i) > 0.35 * belly && Math.abs(X(i)) < 0.25) tv.push(new THREE.Vector3(X(i), Y(i), Z(i)));
+  if (tv.length > 50) {
+    const t0 = new THREE.Vector3(cx, pelvis.y, rump + 0.06); tv.sort((a, b) => a.distanceTo(t0) - b.distanceTo(t0));
+    let par = 'pelvis'; put('t0', t0, par); par = 't0';
+    for (let k = 1; k <= 4; k++) { const seg = tv.slice(Math.floor((k - 1) / 4 * tv.length), Math.floor(k / 4 * tv.length)); const c = new THREE.Vector3(); seg.forEach((p) => c.add(p)); c.divideScalar(seg.length); put('t' + k, c, par); par = 't' + k; }
+  }
+  // bones (each relative to its parent), and each vertex weighed to the bones nearest it (1/d⁴ over a bone's segment; a leg only on its own
+  // side and not up into the back), the best four - as the game's cat
+  const order = Object.keys(J), B = {};
+  for (const k of order) { const b = new THREE.Bone(); b.name = k; B[k] = b; }
+  for (const k of order) { const [p, par] = J[k]; if (par) { B[par].add(B[k]); B[k].position.copy(p).sub(J[par][0]); } else B[k].position.copy(p); }
+  const kid = {}; for (const k of order) { const par = J[k][1]; if (par && !kid[par]) kid[par] = k; }
+  kid.pelvis = 'lumbar'; kid.chest = 'neck';
+  const segs = order.filter((k) => kid[k]).map((k) => ({ k, a: J[k][0], b: J[kid[k]][0] }));
+  const leg = (k) => /^(sh|el|wr|ft|hip|kn|hk|hp|ht)[LR]$/.test(k);
+  const idx = new Uint16Array(n * 4), wts = new Float32Array(n * 4), tmp = new THREE.Vector3(), line = new THREE.Line3(), q = new THREE.Vector3();
+  for (let i = 0; i < n; i++) {
+    tmp.fromBufferAttribute(P, i); const side = tmp.x > cx ? 'L' : 'R', sc = [];
+    for (let k = 0; k < segs.length; k++) {
+      const s_ = segs[k], isLeg = leg(s_.k);
+      if (isLeg && s_.k.slice(-1) !== side && Math.abs(tmp.x - cx) > 0.02) continue;
+      if (isLeg && /^(sh|hip)/.test(s_.k) && tmp.y > belly + 0.08) continue;
+      line.set(s_.a, s_.b); line.closestPointToPoint(tmp, true, q); const d = q.distanceTo(tmp) + 0.006;
+      sc.push([k, 1 / (d * d * d * d)]);
+    }
+    sc.sort((a, b) => b[1] - a[1]); const top = sc.slice(0, 4), sum = top.reduce((s1, x) => s1 + x[1], 0);
+    for (let k = 0; k < 4; k++) { const e = top[k]; idx[i * 4 + k] = e ? order.indexOf(segs[e[0]].k) : 0; wts[i * 4 + k] = e ? e[1] / sum : 0; }
+  }
+  geo.setAttribute('skinIndex', new THREE.Uint16BufferAttribute(idx, 4)); geo.setAttribute('skinWeight', new THREE.Float32BufferAttribute(wts, 4));
+  const steps = new Uint8Array([90, 170, 255]);
+  const ramp = new THREE.DataTexture(steps, 3, 1, THREE.RedFormat); ramp.minFilter = ramp.magFilter = THREE.NearestFilter; ramp.needsUpdate = true;
+  const toon = mats.map((s) => new THREE.MeshToonMaterial({ map: s.map || null, color: s.map ? 0xffffff : (s.color || 0xffffff), gradientMap: ramp }));
+  const mesh = new THREE.SkinnedMesh(geo, toon.length > 1 ? toon : toon[0]);
+  mesh.frustumCulled = false; mesh.add(B.pelvis); mesh.userData.toon = mesh.material; mesh.userData.flat = flatMaterial();
+  if (root) scene.remove(root);
+  root = new THREE.Group(); root.add(mesh); scene.add(root); root.updateMatrixWorld(true);
+  mesh.bind(new THREE.Skeleton(order.map((k) => B[k])));
+  for (const k of Object.keys(bones)) delete bones[k];
+  rest = {}; for (const k of order) { bones[k] = B[k]; rest[k] = B[k].quaternion.clone(); B[k].userData.restPos = B[k].position.clone(); }
+  hips = B.pelvis; mixer = null; clips = [];
+  const r = (p) => [p.x, p.y, p.z].map((x) => +x.toFixed(3));
+  return { footY: 0.5 + 0.5 * Math.cos(PITCH) / VIEW_H, bones: order.length, tail: !!J.t0, faced: yaw, height: +H.toFixed(3), length: +(box.max.z - box.min.z).toFixed(3), belly: +belly.toFixed(3),
+           feet: Object.fromEntries(Object.entries(feet).map(([k, f]) => [k, f.map((x) => +x.toFixed(3))])), head: r(J.head[0]), nose: r(J.headEnd[0]) };
+};
+
+// the walk: the lateral sequence (left hind, left fore, right hind, right fore a quarter cycle apart); in stance a limb sweeps back with the
+// paw down, in swing it comes forward folded so the paw clears the ground; the back bows and sways, the head stays on its line, the tail is
+// carried up and swings once a stride - the game cat's gait. `k` of `n` frames; k < 0 is the standing pose.
+const LEGS = { LF: ['shL', 'elL', 'wrL', null], RF: ['shR', 'elR', 'wrR', null], LH: ['hipL', 'knL', 'hkL', 'hpL'], RH: ['hipR', 'knR', 'hkR', 'hpR'] };
+const PHASE = { LH: 0, LF: 0.25, RH: 0.5, RF: 0.75 }, STANCE = 0.62, SG = -1;
+function legPose(t, fore) {
+  const A = fore ? 16 : 18; let a, f;
+  if (t < STANCE) { a = A * (1 - 2 * t / STANCE); f = 0; } else { const s = (t - STANCE) / (1 - STANCE); a = A * (-1 + 2 * (0.5 - 0.5 * Math.cos(Math.PI * s))); f = Math.sin(Math.PI * s); }
+  const give = t < STANCE ? 4 * Math.sin(Math.PI * t / STANCE) : 0;
+  return fore ? { up: SG * a, mid: -SG * (40 * f + give), low: SG * 25 * f } : { up: SG * a, mid: SG * (35 * f + give), low: -SG * (45 * f + give), paw: SG * 20 * f };
+}
+function quadPose(k, n, dir) {
+  const rot = {}, sway = {};
+  if (k >= 0) {
+    for (const [name, bs] of Object.entries(LEGS)) {
+      const fore = name.endsWith('F'), g = legPose((k / n + PHASE[name]) % 1, fore);
+      rot[bs[0]] = g.up; rot[bs[1]] = g.mid; rot[bs[2]] = g.low; if (bs[3]) rot[bs[3]] = g.paw;
+    }
+    const ph = 2 * Math.PI * k / n;
+    rot.lumbar = 1.5 * Math.sin(2 * ph); rot.back = -1.5 * Math.sin(2 * ph + 0.6); rot.neck = -1.0 * Math.sin(2 * ph + 1.2);
+    Object.assign(sway, { lumbar: 3.5 * Math.sin(ph), back: 2.5 * Math.sin(ph - 0.5), chest: 2.0 * Math.sin(ph - 1.0), neck: -5.0 * Math.sin(ph - 1.0) });
+    rot.t0 = 6 + 3 * Math.sin(ph); rot.t2 = 3 * Math.sin(ph - 0.8);
+    for (const [b, a, lag] of [['t0', 6, 0.4], ['t1', 8, 1.0], ['t2', 10, 1.6], ['t3', 11, 2.2]]) sway[b] = a * Math.sin(ph - lag);
+  } else rot.t0 = 6;
+  if (dir === 'north') { rot.t0 = (rot.t0 || 0) + 25; for (const [b, a] of [['t0', 35], ['t1', 18], ['t2', 12]]) sway[b] = (sway[b] || 0) + a; }  // from behind, the tail off to one side
+  return { rot, sway, lift: k >= 0 ? 0.006 * Math.cos(4 * Math.PI * k / n) : 0 };
+}
+window.quadFrames = (dir, n, idle = false, shadows = false) => {
+  window.shadowShots = []; const out = [];
+  for (let k = idle ? -1 : 0; k < (idle ? 0 : n); k++) {
+    for (const [nm, b] of Object.entries(bones)) { b.quaternion.copy(rest[nm]); if (b.userData.restPos) b.position.copy(b.userData.restPos); }
+    root.rotation.y = FACING[dir] * Math.PI / 180; const p = quadPose(k, n, dir); root.position.set(0, p.lift, 0); root.updateMatrixWorld(true);
+    for (const [nm, deg] of Object.entries(p.rot)) bend(nm, -deg);
+    for (const [nm, deg] of Object.entries(p.sway)) swayBone(nm, deg);
+    renderer.render(scene, cam); out.push(renderer.domElement.toDataURL('image/png'));
+    if (shadows) {
+      window.shadowShots.push(shadowShot());
+    }
+  }
+  return out;
+};
+// ---- another body plan: a LIZARD (four legs standing out to the sides, a long tail) ----------------------------------------------------------
+// Tripo made the mannequin (a plain grey lizard drawn as a turnaround: no species of its own, an egg of a head) and rigged it (its quadruped rig);
+// the walk is made here on its bones - Tripo's walk preset folded its hind half. Coloured as the dog: the near legs warm (fore red, hind yellow),
+// the far legs cool (fore blue, hind green), the rest grey; a flat eye on each side of the head. It faces +x; the side view turns it by its facing
+// less 90. (An eight-legged spider was tried the same way and left out: its legs came and went from frame to frame in the drawing - the image model
+// keeps no count of eight legs.)
+const PLAN_SPEC = {
+  lizard: { head: 'tripoHead_0', eye: [0.62, 0.62], tail: true,
+    colours: { tripo0_Right_Limb_0: 'R', tripo0_Right_Limb_1: 'R', tripo0_Right_Limb_2: 'R', tripo0_Left_Limb_0: 'B', tripo0_Left_Limb_1: 'B', tripo0_Left_Limb_2: 'B',
+               bone_21: 'Y', bone_22: 'Y', bone_23: 'Y', bone_17: 'G', bone_18: 'G', bone_19: 'G' },
+    // its legs: [the bone where it joins the body, its side (+1 its right, the near side), its place in the trot (radians), a fore leg?] - a fore leg
+    // with the hind leg of the other side
+    legs: [['tripo0_Right_Limb_0', 1, 0, true], ['bone_17', -1, 0, false], ['tripo0_Left_Limb_0', -1, Math.PI, true], ['bone_21', 1, Math.PI, false]] },
+};
+let PL = null;
+// FITTED TO THE DESIGN (window.planFit, creature.py plan_fit - each a ratio of the design's build to the plain mannequin's, measured alike on both
+// pictures): "legs" - the belly as much higher or lower off the ground (each leg made as long as that asks, scaled about where it joins the body,
+// so all four feet stand on one ground), "thick" - the legs thicker or thinner round their own line, "body_y" - the body (the head, the tail) as
+// much deeper and wider about its OWN middle line, slice by slice along its length, the legs carried with the places they join it. The figure is
+// remade in its rest pose - its mesh and its bones moved, and bound to them again - so the walk is made on the fitted one. (Unfitted, the image model
+// draws the mannequin's build: a tarantula's short thick legs came out long, as the mannequin's.) Before: the body scaled about the WHOLE body's middle
+// sank its tail and belly under the feet, and "legs" scaled each leg by the ratio of the bellies' heights - a stockier lizard lay on its belly with its
+// feet in the air, and legs asked 2x came out 3.3x (a review, 2026-11-29).
+function fitPlan(inner, kind, P_, F) {
+  const V3 = THREE.Vector3, B = {}; let mesh = null; inner.traverse((o) => { if (o.isBone) B[o.name] = o; if (o.isSkinnedMesh) mesh = o; }); inner.updateMatrixWorld(true);
+  const bones = mesh.skeleton.bones, idx = new Map(bones.map((b, i) => [b, i])), sl = F.legs || 1, st = F.thick || 1, sy = F.body_y || 1;
+  const chainOf = new Int32Array(bones.length).fill(-1), chains = P_.legs.map(([r], c) => {
+    B[r].traverse((o) => { if (o.isBone && idx.has(o)) chainOf[idx.get(o)] = c; });
+    const line = []; let b = B[r]; while (b) { line.push(b.getWorldPosition(new V3())); b = b.children.find((x) => x.isBone); }
+    return { root: line[0].clone(), line };
+  });
+  const geo = mesh.geometry, P = geo.attributes.position, SI = geo.attributes.skinIndex, SW = geo.attributes.skinWeight, M = mesh.matrixWorld, Mi = M.clone().invert();
+  const rest = [], wc = []; const lo = new V3(Infinity, Infinity, Infinity), hi = new V3(-Infinity, -Infinity, -Infinity);
+  for (let i = 0; i < P.count; i++) {
+    const v = new V3().fromBufferAttribute(P, i); mesh.applyBoneTransform(i, v); v.applyMatrix4(M); rest.push(v);
+    const w = new Float32Array(chains.length); for (let k = 0; k < 4; k++) { const c = chainOf[SI.getComponent(i, k)]; if (c >= 0) w[c] += SW.getComponent(i, k); } wc.push(w);
+    if (w.reduce((a, b) => a + b, 0) < 0.5) { lo.min(v); hi.max(v); }
+  }
+  // the body's own middle line along its length (x): each of NB slices' middle (height and breadth), the empty ones filled from their neighbours
+  const NB = 48, sx = Math.max(hi.x - lo.x, 1e-9), sb = Array.from({ length: NB }, () => [Infinity, -Infinity, Infinity, -Infinity]);
+  const slice = (x) => Math.max(0, Math.min(NB - 1, Math.floor((x - lo.x) / sx * NB)));
+  for (let i = 0; i < P.count; i++) { if (wc[i].reduce((a, b) => a + b, 0) >= 0.5) continue; const v = rest[i], m = sb[slice(v.x)]; m[0] = Math.min(m[0], v.y); m[1] = Math.max(m[1], v.y); m[2] = Math.min(m[2], v.z); m[3] = Math.max(m[3], v.z); }
+  let ctr = sb.map((m) => (m[0] < Infinity ? [(m[0] + m[1]) / 2, (m[2] + m[3]) / 2] : null));
+  for (let j = 0; j < NB; j++) if (!ctr[j]) { let a = j, b = j; while (a >= 0 && !ctr[a]) a--; while (b < NB && !ctr[b]) b++; ctr[j] = ctr[a >= 0 ? a : b] || [(lo.y + hi.y) / 2, (lo.z + hi.z) / 2]; }
+  ctr = ctr.map((c, j) => { const n = [j - 1, j, j + 1].filter((k) => k >= 0 && k < NB); return [n.reduce((s, k) => s + ctr[k][0], 0) / n.length, n.reduce((s, k) => s + ctr[k][1], 0) / n.length]; });
+  const midAt = (x) => { const f = Math.max(0, Math.min(NB - 1, (x - lo.x) / sx * NB - 0.5)), j = Math.min(NB - 2, Math.floor(f)), t = f - j; return [ctr[j][0] + t * (ctr[j + 1][0] - ctr[j][0]), ctr[j][1] + t * (ctr[j + 1][1] - ctr[j][1])]; };
+  const body = (p) => { const [my, mz] = midAt(p.x); return new V3(p.x, my + sy * (p.y - my), mz + sy * (p.z - mz)); };
+  // the belly's height off the ground before and after: the body's lowest along its middle two fifths (as plan_build reads a picture), the ground
+  // the lowest of the feet; each leg then made as long as puts its foot on the ground under a belly "legs" times as high
+  // (the TRUNK's middle two fifths, as plan_build reads it: the slices round the deepest one at least 0.6 as deep - not the whole length's, which on a
+  //  lizard is mostly tail)
+  const dep = sb.map((m) => (m[0] < Infinity ? m[1] - m[0] : 0)); let jm = 0; for (let j = 1; j < NB; j++) if (dep[j] > dep[jm]) jm = j;
+  let ja = jm, jb = jm; while (ja > 0 && dep[ja - 1] >= 0.6 * dep[jm]) ja--; while (jb < NB - 1 && dep[jb + 1] >= 0.6 * dep[jm]) jb++;
+  const mid2 = []; for (let j = Math.round(ja + 0.3 * (jb - ja)); j <= Math.round(ja + 0.7 * (jb - ja)); j++) if (sb[j][0] < Infinity) mid2.push(j);
+  const med = (a) => { const s = [...a].sort((x, y) => x - y); return s[Math.floor(s.length / 2)]; };
+  const belly0 = med(mid2.map((j) => sb[j][0])), belly1 = med(mid2.map((j) => ctr[j][0] + sy * (sb[j][0] - ctr[j][0])));
+  const foot = chains.map(() => Infinity); for (let i = 0; i < P.count; i++) for (let c = 0; c < chains.length; c++) if (wc[i][c] >= 0.5) foot[c] = Math.min(foot[c], rest[i].y);
+  const ground0 = Math.min(...foot), clear1 = sl * (belly0 - ground0);
+  const SL = chains.map((ch, c) => { const h = ch.root.y - foot[c]; return h > 1e-6 ? Math.max(0.3, Math.min(3, (body(ch.root).y - belly1 + clear1) / h)) : sl; });
+  const near = (line, p) => { let best = line[0], bd = Infinity; for (let j = 0; j + 1 < line.length; j++) { const a = line[j], ab = line[j + 1].clone().sub(a), t = Math.max(0, Math.min(1, p.clone().sub(a).dot(ab) / Math.max(ab.lengthSq(), 1e-12))), q = a.clone().addScaledVector(ab, t), d = q.distanceToSquared(p); if (d < bd) { bd = d; best = q; } } return best; };
+  const leg = (c, p, onLine) => { const { root, line } = chains[c], r2 = body(root), c0 = onLine ? p : near(line, p); return r2.clone().addScaledVector(c0.clone().sub(root), SL[c]).addScaledVector(p.clone().sub(c0), SL[c] * st); };
+  const ground1 = Math.min(...chains.map((ch, c) => body(ch.root).y - SL[c] * (ch.root.y - foot[c])));          // (where the fitted feet stand)
+  for (let i = 0; i < P.count; i++) {
+    const p = rest[i], w = wc[i], wl = w.reduce((a, b) => a + b, 0), q = body(p).multiplyScalar(1 - wl);
+    for (let c = 0; c < chains.length; c++) if (w[c] > 0) q.addScaledVector(leg(c, p, false), w[c]);
+    if (wl < 0.5 && q.y < ground1) q.y = ground1;          // (no body under the ground: short legs let the tail and the belly down onto it, not through it)
+    q.applyMatrix4(Mi); P.setXYZ(i, q.x, q.y, q.z);
+  }
+  P.needsUpdate = true; geo.computeVertexNormals(); geo.computeBoundingBox(); geo.computeBoundingSphere();          // (normals too: a deepened body's shading bands where its surface now is)
+  const to = new Map(bones.map((b, i) => { const p = b.getWorldPosition(new V3()); return [b, chainOf[i] >= 0 ? leg(chainOf[i], p, true) : body(p)]; }));
+  const order = []; inner.traverse((o) => { if (o.isBone && to.has(o)) order.push(o); });          // (parents before their children)
+  for (const b of order) { b.parent.updateMatrixWorld(true); b.position.copy(b.parent.worldToLocal(to.get(b).clone())); b.updateMatrixWorld(true); }
+  inner.updateMatrixWorld(true); mesh.bind(mesh.skeleton);
+  return { legs: sl, thick: st, body_y: sy, each_leg: SL.map((v) => +v.toFixed(2)) };
+}
+// the lowest of a body plan's feet (world y, its rest pose): what stands on the ground - not the lowest of all (the belly, a tail's tip)
+function planFeetLow(inner, P_) {
+  let mesh = null; inner.traverse((o) => { if (o.isSkinnedMesh) mesh = o; }); inner.updateMatrixWorld(true);
+  const legBone = new Set(); for (const [r] of P_.legs) inner.getObjectByName(r)?.traverse((o) => { if (o.isBone) legBone.add(o); });
+  const isLeg = mesh.skeleton.bones.map((b) => legBone.has(b)), g = mesh.geometry, P = g.attributes.position, SI = g.attributes.skinIndex, SW = g.attributes.skinWeight, v = new THREE.Vector3();
+  let low = Infinity;
+  for (let i = 0; i < P.count; i++) {
+    let w = 0; for (let k = 0; k < 4; k++) if (isLeg[SI.getComponent(i, k)]) w += SW.getComponent(i, k);
+    if (w < 0.5) continue; v.fromBufferAttribute(P, i); mesh.applyBoneTransform(i, v); v.applyMatrix4(mesh.matrixWorld); low = Math.min(low, v.y);
+  }
+  return low;
+}
+const planTurn = (b, axis, deg) => { if (!b) return; b.parent.updateWorldMatrix(true, false); const pq = b.parent.getWorldQuaternion(new THREE.Quaternion());
+  b.quaternion.premultiply(new THREE.Quaternion().setFromAxisAngle(axis.clone().applyQuaternion(pq.clone().invert()).normalize(), deg * Math.PI / 180)); b.updateMatrixWorld(true); };
+window.loadPlan = async (url, kind, pitch = 30, light = 'right') => {
+  if (light === 'left') SHADOW = [0.42, -0.78];
+  PITCH = pitch * Math.PI / 180; aim(); const P_ = PLAN_SPEC[kind]; if (!P_) throw new Error('no body plan ' + kind);
+  const g = await new GLTFLoader().loadAsync(url), inner = g.scene; root = new THREE.Group(); root.add(inner); scene.add(root); root.updateMatrixWorld(true);
+  window.planFitted = window.planFit ? fitPlan(inner, kind, P_, window.planFit) : null;
+  let box = new THREE.Box3().setFromObject(inner); const S = 0.72 / Math.max(box.max.y - box.min.y, box.max.x - box.min.x);     // (as the dog: the bigger of height and length 0.72)
+  inner.scale.setScalar(S); root.updateMatrixWorld(true); box = new THREE.Box3().setFromObject(inner);
+  const feetLow = planFeetLow(inner, P_);          // (standing on its FEET: by its lowest point, a fitted lizard whose tail or belly hung lower stood on that)
+  inner.position.set(-(box.min.x + box.max.x) / 2, -(Number.isFinite(feetLow) ? feetLow : box.min.y), -(box.min.z + box.max.z) / 2); root.updateMatrixWorld(true);
+  const B = {}, REST = {}; let mesh = null; inner.traverse((o) => { if (o.isBone) { B[o.name] = o; REST[o.name] = o.quaternion.clone(); } if (o.isSkinnedMesh) mesh = o; });
+  const ramp = new THREE.DataTexture(new Uint8Array([90, 160, 230]), 3, 1, THREE.RedFormat); ramp.minFilter = ramp.magFilter = THREE.NearestFilter; ramp.needsUpdate = true;
+  const RGB = { grey: [0.52, 0.54, 0.58], R: [0.78, 0.20, 0.17], B: [0.16, 0.34, 0.80], Y: [0.96, 0.74, 0.12], G: [0.14, 0.62, 0.30] };
+  const bc = mesh.skeleton.bones.map((b) => RGB[P_.colours[b.name] || 'grey']), geo = mesh.geometry, Pp = geo.attributes.position, SI = geo.attributes.skinIndex, SW = geo.attributes.skinWeight, col = new Float32Array(Pp.count * 3);
+  for (let i = 0; i < Pp.count; i++) { const c = [0, 0, 0]; for (let k = 0; k < 4; k++) { const w = SW.getComponent(i, k), rgb = bc[SI.getComponent(i, k)]; for (let j = 0; j < 3; j++) c[j] += w * rgb[j]; } col.set(c, i * 3); }
+  geo.setAttribute('color', new THREE.BufferAttribute(col, 3)); mesh.material = mesh.userData.toon = new THREE.MeshToonMaterial({ color: 0xffffff, vertexColors: true, gradientMap: ramp });
+  mesh.userData.flat = flatMaterial(); mesh.frustumCulled = false;
+  // the eyes: two flat dots on the head's sides, eye[0] of the way forward along it and eye[1] of the way up
+  // (as big as the plain lizard's whatever "body_y" made the head: by its height a body made twice as deep got eyes twice as big)
+  const head = B[P_.head], hi = mesh.skeleton.bones.map((b) => b === head || b.parent === head), M = mesh.matrixWorld, v = new THREE.Vector3(), hv = [];
+  for (let i = 0; i < Pp.count; i++) { let w = 0; for (let k = 0; k < 4; k++) if (hi[SI.getComponent(i, k)]) w += SW.getComponent(i, k); if (w > 0.6) { v.fromBufferAttribute(Pp, i); mesh.applyBoneTransform(i, v); hv.push(v.clone().applyMatrix4(M)); } }
+  if (head && hv.length) {
+    const bb = new THREE.Box3().setFromPoints(hv), ex = bb.min.x + P_.eye[0] * (bb.max.x - bb.min.x), ey = bb.min.y + P_.eye[1] * (bb.max.y - bb.min.y), hh = bb.max.y - bb.min.y;
+    const row = hv.filter((p) => Math.abs(p.x - ex) < 0.12 * hh && Math.abs(p.y - ey) < 0.12 * hh), em = new THREE.MeshBasicMaterial({ color: 0x111111 });
+    for (const s of [-1, 1]) { const z = row.reduce((m, p) => Math.max(m, s * p.z), -1) * s, Rr = 0.13 * hh / ((window.planFitted && window.planFitted.body_y) || 1), gg = new THREE.SphereGeometry(Rr, 16, 8); gg.scale(1, 1, 0.25);
+      const e = new THREE.Mesh(gg, em); e.position.set(ex, ey, z - s * 0.1 * Rr); e.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, 1), new THREE.Vector3(0, 0, s));
+      e.userData.toon = em; e.userData.flat = flatMaterial(); e.userData.eye = true; scene.add(e); head.attach(e); }
+  }
+  // the near legs' feet (its right side's - red the fore, yellow the hind) are followed to measure the step: the bone at each foot's tip
+  const tip = (nm) => { let b = B[nm]; while (b.children.find((c) => c.isBone)) b = b.children.find((c) => c.isBone); return b; };
+  // A LEG'S SWING about the vertical carries its foot forward by as much as the foot stands out to the side (its sideways distance from the hip): a leg under
+  // the body hardly moves it. Each leg is swung by an angle that gives every foot ONE stride - else one foot or the other slides. (`k`: the swing for a foot
+  // out to the side by the legs' mean, scaled by mean / its own, within half and twice)
+  const swing = P_.legs.map(([r, s, off, fore]) => ({ r, s, off, fore }));
+  for (const w of swing) { w.rest = B[w.r].parent.getWorldQuaternion(new THREE.Quaternion()); w.foot = tip(w.r); w.side = Math.abs(w.foot.getWorldPosition(new THREE.Vector3()).z - B[w.r].getWorldPosition(new THREE.Vector3()).z); }
+  const mean = swing.reduce((m, w) => m + w.side, 0) / swing.length; for (const w of swing) w.k = Math.min(2, Math.max(0.5, mean / Math.max(w.side, 1e-4)));
+  PL = { kind, B, REST, swing, near: swing.filter((w) => w.s > 0).map((w) => ({ foot: w.foot, leg: w.fore ? 'fore' : 'hind', off: w.off })) };
+  box = new THREE.Box3().setFromObject(root);
+  return { footY: 0.5 + 0.5 * Math.cos(PITCH) / VIEW_H, bones: Object.keys(B).length, tail: P_.tail, faced: 0, plan: kind, height: +(box.max.y - box.min.y).toFixed(3), length: +(box.max.x - box.min.x).toFixed(3) };
+};
+// THE WALK: frame k of n (k < 0: standing). A trot - a fore leg with the hind leg of the other side, each swung forward about the vertical while lifted
+// (lifted while cos(phase) > 0) and back while on the ground.
+function planPose(k, n) {
+  const { B, REST } = PL; for (const nm in REST) B[nm].quaternion.copy(REST[nm]); root.rotation.y = 0; root.position.y = 0; root.updateMatrixWorld(true);
+  if (k < 0) return;
+  const ph = 2 * Math.PI * k / n, AY = new THREE.Vector3(0, 1, 0), AX = new THREE.Vector3(1, 0, 0);
+  // THE BODY IN AN S: the shoulders turned with the near fore leg forward as it is set down, the hips the other way (the near hind leg forward as IT is set
+  // down, half a step later) - each girdle's turn adds to its legs' stride. (The hips first swayed with the shoulders: the near hind paw's stride went to a third
+  // of the fore's.) The head kept to the path, the tail answering the hips. Tripo's lizard: the hips are tripo1_Left_Limb_0, the tail runs on from bone_13
+  const bend = 12 * Math.sin(ph); planTurn(B.tripoSpine_0, AY, bend); planTurn(B.tripoHead_0, AY, -bend * 0.7); planTurn(B.tripo1_Left_Limb_0, AY, -bend);
+  ['bone_13', 'tripoTail_0', 'tripoTail_1'].forEach((nm, i) => planTurn(B[nm], AY, [14, 8, 6][i] * Math.sin(ph - 0.5 - 0.5 * i)));
+  // each leg's swing is its foot's turn in the WORLD: what the body's bend or the tail's sway already turned it by (its parent's turn about the vertical
+  // since rest) is taken off - Tripo hung the lizard's hind legs on its tail's chain, and the tail's sway took two thirds of their stride away
+  for (const w of PL.swing) {
+    const p = ph + w.off, sw = Math.sin(p), lift = Math.max(0, Math.cos(p)), dq = B[w.r].parent.getWorldQuaternion(new THREE.Quaternion()).multiply(w.rest.clone().invert());
+    const had = 2 * Math.atan2(dq.y, dq.w) * 180 / Math.PI; planTurn(B[w.r], AY, w.s * 28 * w.k * sw - had); planTurn(B[w.r], AX, -w.s * 22 * lift);
+  }
+}
+window.planFrames = (dir, n, idle = false, shadows = false) => {
+  window.shadowShots = []; window.planFeet = []; const out = [];
+  for (let k = idle ? -1 : 0; k < (idle ? 0 : n); k++) {
+    planPose(k, n); root.rotation.y = (FACING[dir] - 90) * Math.PI / 180; root.updateMatrixWorld(true);
+    renderer.render(scene, cam); out.push(renderer.domElement.toDataURL('image/png'));
+    const W = renderer.domElement.width, H = renderer.domElement.height;
+    window.planFeet.push(PL.near.map(({ foot, leg, off }) => { const v = foot.getWorldPosition(new THREE.Vector3()).project(cam);
+      return { leg, x: (v.x + 1) / 2 * W, y: (1 - v.y) / 2 * H, down: k >= 0 && Math.cos(2 * Math.PI * k / n + off) <= 1e-6 }; }));
+    if (shadows) window.shadowShots.push(shadowShot());
+  }
+  return out;
+};
+window.ready = true;
+</script></body></html>

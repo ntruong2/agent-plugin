@@ -1,0 +1,6 @@
+{"clips": {"a": {"src": "quaternius/UAL2_Standard.glb#Sword_Regular_A", "travel": "quaternius/UAL2_Standard_RM.glb#Sword_Regular_A"},
+           "b": {"src": "quaternius/UAL2_Standard.glb#Sword_Regular_B", "travel": "quaternius/UAL2_Standard_RM.glb#Sword_Regular_B"},
+           "c": {"src": "quaternius/UAL2_Standard.glb#Sword_Regular_C", "travel": "quaternius/UAL2_Standard_RM.glb#Sword_Regular_C"}},
+ "upright": [6, 10],
+ "blend": 0.05,
+ "steps": [{"clip": "a"}, {"clip": "b"}, {"clip": "c", "ground": false}]}
