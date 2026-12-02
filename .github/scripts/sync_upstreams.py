@@ -2,7 +2,7 @@
 """Pin every GitHub-sourced plugin in .claude-plugin/marketplace.json to the newest upstream commit
 that touched its skills, give the vendored Vite plugin a version derived from its upstream commit
 when its files changed, and bump the patch version of each plugin named with --bump (one that ships
-a vendored skill, such as agent-plugin with img2threejs) in marketplace.json and its plugin.json.
+a vendored skill, such as img2threejs or spritecast) in marketplace.json and its plugin.json.
 A new pin or version changes marketplace.json, which is what carries an upstream update to claude.ai.
 
 Usage: sync_upstreams.py [--vite-changed] [--bump NAME ...]   (GITHUB_TOKEN is used for the GitHub API when set)

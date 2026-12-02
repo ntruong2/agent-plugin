@@ -29,12 +29,12 @@ Upstash's own terms.
 The PixelLab MCP server (`plugins/pixellab/.mcp.json`) is a remote service at
 `https://api.pixellab.ai/mcp`, used under PixelLab's own terms.
 
-Copied into `plugins/agent-plugin/skills/` and synced daily by `.github/workflows/sync-upstreams.yml`
-(upstream commits in `plugins/agent-plugin/licenses/*.UPSTREAM_COMMIT`):
+Copied into their own plugins and synced daily by `.github/workflows/sync-upstreams.yml`
+(upstream commit in each `plugins/<name>/UPSTREAM_COMMIT`):
 
 | Skill | Upstream | License |
 |---|---|---|
-| `img2threejs` (the whole repository except `.git` and `.github`) | [img2threejs/img2threejs](https://github.com/img2threejs/img2threejs) | Apache-2.0 (`plugins/agent-plugin/licenses/img2threejs.LICENSE`) |
-| `spritecast` (`skills/spritecast` only, into `plugins/agent-plugin/skills/spritecast`; its plugin hook is not copied) | [Sunghwan0112/spritecast](https://github.com/Sunghwan0112/spritecast) | MIT (`plugins/agent-plugin/licenses/spritecast.LICENSE`); its bundled animations are CC0 (Quaternius) |
+| `img2threejs` (the whole repository except `.git` and `.github`) | [img2threejs/img2threejs](https://github.com/img2threejs/img2threejs) | Apache-2.0 (`plugins/img2threejs/LICENSE`) |
+| `spritecast` (`skills/spritecast` only, into `plugins/spritecast/skills/spritecast`; its plugin hook is not copied) | [Sunghwan0112/spritecast](https://github.com/Sunghwan0112/spritecast) | MIT (`plugins/spritecast/LICENSE`); its bundled animations are CC0 (Quaternius) |
 
 `SECURITY-REVIEW.md` records the review of the copies shipped in versions 0.1.0–0.3.2.

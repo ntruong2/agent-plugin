@@ -1,0 +1,9 @@
+{
+  "name": "img2threejs",
+  "displayName": "img2threejs",
+  "version": "0.1.0",
+  "description": "img2threejs skill: rebuild an object or character from a reference image as a procedural, animation-ready Three.js model (img2threejs/img2threejs, Apache-2.0), synced daily from upstream",
+  "author": { "name": "img2threejs", "url": "https://github.com/img2threejs" },
+  "homepage": "https://github.com/img2threejs/img2threejs",
+  "license": "Apache-2.0"
+}
