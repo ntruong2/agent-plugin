@@ -136,6 +136,45 @@ def apply_edits(d, name):
     shutil.copy(o / f'{name}.png', o / f'{name}-cut.png'); strip_of(d, name, load_ops(d, name)).save(o / f'{name}.png', optimize=True); return True
 
 
+KINDS = ('3d', 'after', 'glow', 'bolt', 'flash', 'ring', 'strike', 'sparks')          # an effect's layers, as creature.py's cut lays them (out/<move>-trail-layers/<kind>.png)
+
+
+def fx_off(d, name):
+    """the frames an effect is off on, by kind: {"*": [frame, ...] (all of it), "<kind>": [frame, ...]} - out/fx-off.json (a bare list: "*")"""
+    fo = d / 'out' / 'fx-off.json'; v = (json.loads(fo.read_text()).get(name) if fo.exists() else None) or {}
+    return {'*': v} if isinstance(v, list) else v
+
+
+def apply_fx_off(d, name, fresh=False):
+    """THE EFFECT TURNED OFF ON SOME FRAMES, all of it or a kind of it (the user: "turn the effect off and on frame by frame" - "and by kind"):
+    out/fx-off.json {move: {"*": [frame, ...], "ring": [frame, ...], ...}} - those drawn frames' effect cells (all "per_frame" of each) left
+    out of the game's strip. A lightning's kinds are laid together again from out/<move>-trail-layers/; any other effect is kept whole as
+    out/<move>-trail-full.png (`fresh`: taken anew from the strip - after a cut) → whether anything was turned off"""
+    o = d / 'out'; cj = o / 'creature.json'
+    if not cj.exists(): return False
+    tr = (json.loads(cj.read_text()).get(name) or {}).get('trail')
+    if not tr: return False
+    cur, full, ld = o / tr['file'], o / f'{name}-trail-full.png', o / f'{name}-trail-layers'
+    off = fx_off(d, name); (tw, th), pf = tr['frame'], int(tr.get('per_frame', 1))
+    def blank(st, frames):
+        for i in frames:
+            for v in range(pf): st.paste((0, 0, 0, 0), ((int(i) * pf + v) * tw, 0, (int(i) * pf + v + 1) * tw, th))
+    if ld.is_dir():
+        st = None
+        for k in KINDS:
+            f = ld / f'{k}.png'
+            if not f.exists(): continue
+            L = Image.open(f).convert('RGBA'); blank(L, set(off.get('*', [])) | set(off.get(k, [])))
+            st = L if st is None else (st.alpha_composite(L) or st)
+        if st is not None: st.save(cur, optimize=True)
+    else:
+        if fresh or not full.exists():
+            if not cur.exists(): return False
+            shutil.copyfile(cur, full)
+        st = Image.open(full).convert('RGBA'); blank(st, off.get('*', [])); st.save(cur, optimize=True)
+    return any(off.values())
+
+
 def apply_fx(d, name):
     """THE EFFECT WHERE THE DRAWN GUN HAS ITS MUZZLE (the user: "the drawn gun is not quite where the 3D one is - let me mark it on the drawn
     frames"): out/fx-points.json {move: {frame: [x, y]}} - the muzzle as marked on each drawn frame, the body frame's px. Each effect cell is
@@ -160,6 +199,18 @@ def apply_fx(d, name):
     out.save(cur, optimize=True); tr['frame'], tr['offset'] = [W_, H_], [ox - M, oy - M]
     if not dl: tr.pop('base', None); src.unlink(missing_ok=True)
     cj.write_text(json.dumps(m, indent=1)); return bool(dl)
+
+
+def bullet_at(d, name):
+    """a shot's bullet leaves from the muzzle: as marked on the drawn frame (out/fx-points.json), else where the 3D had it (the trail's "tips")
+    - creature.json "bullet" "fire" [{frame, at}], the body frame's px → whether there is one"""
+    o = d / 'out'; cj = o / 'creature.json'; m = json.loads(cj.read_text()); a = m.get(name) or {}; b = a.get('bullet'); tr = a.get('trail') or {}
+    if not b: return False
+    pf = o / 'fx-points.json'; pts = (json.loads(pf.read_text()).get(name) if pf.exists() else None) or {}; tips = tr.get('tips') or []; k = int(tr.get('per_frame', 1))
+    for f in b['fire']:
+        p = pts.get(str(f['frame'])) or (tips[f['frame'] * k] if f['frame'] * k < len(tips) else None)
+        f['at'] = [round(p[0], 1), round(p[1], 1)] if p else None
+    cj.write_text(json.dumps(m, indent=1)); return True
 
 
 def load_ops(d, name):
@@ -277,7 +328,7 @@ def serve(d, port, open_, s=None, spec=None):
                 S, D, _ = CR.load(str(spec)); CR.game_json(S, D)
             return ' - the export (character.json) made again'
         except BaseException as e: return f' - the export NOT made again ({e}): run creature.py cut'
-    names = [k for k, v in meta.items() if isinstance(v, dict) and 'cell' in v and (o / f'{k}.png').exists()]
+    names = [k for k, v in meta.items() if isinstance(v, dict) and 'cell' in v and 'anchor' in v and 'n' in v and (o / f'{k}.png').exists()]          # (a sheet of four moments - hurt, down - has no anchor: not a move to set here)
     # (the 3D models the set's moves hold - "hold": {"model": "pistol.glb"} - whose points, a gun's muzzle, are set in the "Prop points" panel)
     import propedit as PE
     props = {}
@@ -297,6 +348,17 @@ def serve(d, port, open_, s=None, spec=None):
                 return self.send(json.dumps([{'name': n, 'cell': meta[n]['cell'], 'n': meta[n]['n'], 'anchor': meta[n]['anchor'], 'fps': meta[n].get('fps', 12),
                                               'edits': load_ops(d, n)} for n in names]))
             if self.path == '/api/props': return self.send(json.dumps(sorted(props)))
+            if self.path == '/api/trails':          # every move's effect, whole, and the frames it is turned off on (fx-off.json) - shown as they play
+                m_ = json.loads((o / 'creature.json').read_text()); fo_ = json.loads((o / 'fx-off.json').read_text()) if (o / 'fx-off.json').exists() else {}; out_ = {}
+                for n_ in names:
+                    tr_ = (m_.get(n_) or {}).get('trail')
+                    if not tr_: continue
+                    ld_ = o / f'{n_}-trail-layers'; full_ = o / f'{n_}-trail-full.png'; src_ = full_ if full_.exists() else o / tr_['file']
+                    lys_ = [{'kind': k_, 'strip': png64(Image.open(ld_ / f'{k_}.png').convert('RGBA'))} for k_ in KINDS if (ld_ / f'{k_}.png').exists()] if ld_.is_dir() else \
+                           ([{'kind': '*', 'strip': png64(Image.open(src_).convert('RGBA'))}] if src_.exists() else [])
+                    if not lys_: continue
+                    out_[n_] = {'per_frame': tr_.get('per_frame', 1), 'frame': tr_['frame'], 'offset': tr_['offset'], 'off': fx_off(d, n_), 'layers': lys_}
+                return self.send(json.dumps(out_))
             if self.path == '/api/fx':          # the moves with an effect: where the 3D muzzle is on each frame, the points marked, the effect as cut
                 m_ = json.loads((o / 'creature.json').read_text()); pts_ = json.loads((o / 'fx-points.json').read_text()) if (o / 'fx-points.json').exists() else {}; out_ = {}
                 for n_ in names:
@@ -315,10 +377,14 @@ def serve(d, port, open_, s=None, spec=None):
             self.send_response(404); self.end_headers()
         def do_POST(self):
             q = json.loads(self.rfile.read(int(self.headers.get('Content-Length', 0))) or b'{}'); n = q.get('name')
+            if self.path == '/api/fx-off':          # the frames the effect is off on -> out/fx-off.json, the game's strip made so at once
+                fo_ = o / 'fx-off.json'; all_ = json.loads(fo_.read_text()) if fo_.exists() else {}
+                all_[n] = {k_: sorted(set(int(i) for i in v_)) for k_, v_ in (q.get('off') or {}).items() if v_}
+                fo_.write_text(json.dumps(all_, indent=1)); apply_fx_off(d, n); return self.send(json.dumps({'saved': str(fo_)}))
             if self.path == '/api/fx-save':          # the muzzle marked on each drawn frame -> out/fx-points.json, the effect moved there
                 pf_ = o / 'fx-points.json'; all_ = json.loads(pf_.read_text()) if pf_.exists() else {}; all_[n] = q.get('points', {})
                 if not all_[n]: all_.pop(n)
-                pf_.write_text(json.dumps(all_, indent=1)); apply_fx(d, n); return self.send(json.dumps({'saved': str(pf_) + export()}))
+                pf_.write_text(json.dumps(all_, indent=1)); apply_fx(d, n); bullet_at(d, n); return self.send(json.dumps({'saved': str(pf_) + export()}))
             if self.path.startswith('/prop/') and self.path.endswith('/api/save'):
                 nm = self.path[6:].partition('/')[0]
                 if nm in props: return self.send(json.dumps({'saved': PE.save(props[nm], q)}))

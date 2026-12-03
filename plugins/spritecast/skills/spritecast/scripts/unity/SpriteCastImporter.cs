@@ -3,6 +3,7 @@
 //   <name>/<name>.prefab          root (Animator) > Shadow, Body, Effect (SpriteRenderers). The root's position is the point between the feet.
 //   <name>/<name>.controller      one state per animation, named walk_south_east, idle_south, slash_east ...
 //   <name>/Animations/*.anim      each clip sets the Body's, the Shadow's and the Effect's sprite, so they always go together
+//   a shot's bullet: a SpriteCastShooter on the prefab sends it on the frame it fires on - GetComponent<SpriteCastShooter>().Fired += b => ...
 // Play one with:  GetComponent<Animator>().Play("walk_south_east");
 // To build again by hand: Assets > SpriteCast > Build Characters.
 #if UNITY_EDITOR
@@ -22,7 +23,11 @@ public static class SpriteCastImporter
     // an effect's cells run on over `sheets` in order (a big one is cut into several, each within the 4096 px a phone's GPU takes); without
     // the list (an export before it), the one sheet `png` with `n` cells, `cols` a row
     [Serializable] class Effect { public string png; public int[] cell; public int[] offset; public int n; public int per; public int cols; public Sheet[] sheets; }
-    [Serializable] class Anim { public string name; public string png; public int n; public int[] cell; public float[] anchor; public float fps; public bool loop; public Shadow shadow; public Effect effect; }
+    // a shot's bullet: a sprite the game sends from the muzzle on the frames it fires on (`at`: px from the feet), `head` its point in the cell
+    [Serializable] class Fire { public int frame; public float[] at; }
+    [Serializable] class Impact { public string png; public int[] cell; public int n; public float fps; public float[] center; }
+    [Serializable] class Shot { public string png; public int[] cell; public int n; public float fps; public float[] head; public float[] dir; public float speed; public Fire[] fire; public Impact impact; }
+    [Serializable] class Anim { public string name; public string png; public int n; public int[] cell; public float[] anchor; public float fps; public bool loop; public Shadow shadow; public Effect effect; public Shot shot; }
     [Serializable] class Set { public string name; public float pixels_per_unit; public float shadow_alpha; public string first; public Anim[] anims; }
 
     const string Ext = ".spritecast.json";
@@ -83,8 +88,21 @@ public static class SpriteCastImporter
         var ctl = AnimatorController.CreateAnimatorControllerAtPath(ctlPath);
         var sm = ctl.layers[0].stateMachine;
         Sprite firstBody = null, firstShadow = null;
+        var shots = new List<SpriteCastShooter.Shot>();
         foreach (var a in set.anims)
         {
+            if (a.shot != null && !string.IsNullOrEmpty(a.shot.png) && a.shot.fire != null && a.shot.fire.Length > 0)
+            {
+                var s = a.shot;
+                var bullet = Slice($"{dir}/{s.png}", s.n, s.cell, new Vector2(s.head[0] / s.cell[0], 1 - s.head[1] / s.cell[1]), ppu);
+                var impact = Slice($"{dir}/{s.impact.png}", s.impact.n, s.impact.cell, new Vector2(s.impact.center[0] / s.impact.cell[0], 1 - s.impact.center[1] / s.impact.cell[1]), ppu);
+                shots.Add(new SpriteCastShooter.Shot
+                {
+                    anim = a.name, frames = a.n, fire = s.fire.Select(f => f.frame).ToArray(),
+                    at = s.fire.Select(f => new Vector2(f.at[0] / ppu, -f.at[1] / ppu)).ToArray(),          // (px down the picture: units up in the world)
+                    bullet = bullet, bulletFps = s.fps, dir = new Vector2(s.dir[0], -s.dir[1]), speed = s.speed / ppu, impact = impact, impactFps = s.impact.fps,
+                });
+            }
             // Unity's pivot is a fraction of the frame, counted from the bottom-left
             var body = Slice($"{dir}/{a.png}", a.n, a.cell, new Vector2(a.anchor[0] / a.cell[0], 1 - a.anchor[1] / a.cell[1]), ppu);
             Sprite[] shadow = null;
@@ -131,6 +149,7 @@ public static class SpriteCastImporter
             var fx = new GameObject("Effect").AddComponent<SpriteRenderer>();
             fx.transform.SetParent(root.transform, false);
             fx.sortingOrder = 1;
+            if (shots.Count > 0) root.AddComponent<SpriteCastShooter>().shots = shots.ToArray();          // (it sends the bullets: SpriteCastShooter.Fired)
             PrefabUtility.SaveAsPrefabAsset(root, $"{dir}/{set.name}.prefab");
         }
         finally { UnityEngine.Object.DestroyImmediate(root); }

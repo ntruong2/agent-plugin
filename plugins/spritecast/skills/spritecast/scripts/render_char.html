@@ -351,6 +351,23 @@ function fxBand(path, t, dtFrame, o, grp) {
     if (v.length() < fast * 0.3 || v.clone().normalize().dot(w.clone().normalize()) < 0.6) { cut = j; break; }
   }
   if (cut && o.one_stroke !== false) { tip = tip.slice(cut); low = low.slice(cut); }          // ("one_stroke": false - the whole recent arc, turns and all: a combo's cuts turn often, and cut at each turn its band was gone)
+  // SMOOTHED: the far end's path as sampled follows every wobble of the carried wrist and folds sharply where a cut turns - the band's edge
+  // went lumpy and zigzag (the user: "the sword's trail - smoother, rounder?"). Laid out again evenly ALONG the path (80 points, by the far
+  // end's distance), then each averaged with its neighbours over "smooth" of the path's length (0.05; 0 none), its two ends kept. (Averaged
+  // over TIME instead, a fast cut's few samples were pulled in: its sweep came out shorter and thinner.)
+  const sm = o.smooth ?? 0.05;
+  if (sm > 0 && tip.length > 4) {
+    const M = 80, acc = [0]; for (let j = 1; j < tip.length; j++) acc.push(acc[j - 1] + tip[j].distanceTo(tip[j - 1]));
+    const tot = acc[acc.length - 1];
+    if (tot > 1e-6) {
+      const at = (P, s) => { let j = acc.findIndex((x) => x >= s); if (j <= 0) return P[0].clone(); const f = (s - acc[j - 1]) / ((acc[j] - acc[j - 1]) || 1); return P[j - 1].clone().lerp(P[j], f); };
+      const even = (P) => Array.from({ length: M + 1 }, (_, q) => at(P, tot * q / M));
+      const sg = Math.max(1, sm * M), R = Math.ceil(sg * 2), wt = []; for (let q = -R; q <= R; q++) wt.push(Math.exp(-0.5 * (q / sg) ** 2));
+      const soft = (P) => P.map((p, j) => { const r = Math.min(R, j, P.length - 1 - j); if (!r) return p.clone(); const v = new THREE.Vector3(); let W = 0;
+        for (let q = -r; q <= r; q++) { const w = wt[q + R]; v.addScaledVector(P[j + q], w); W += w; } return v.divideScalar(W); });
+      tip = soft(even(tip)); low = soft(even(low));
+    }
+  }
   const N = tip.length - 1; if (N < 3) return;
   let len = 0; for (let j = 1; j <= N; j++) len += tip[j].distanceTo(tip[j - 1]);
   if (len < (o.min || 0.25)) return;
@@ -522,7 +539,7 @@ window.frames = (clipName, dir, n, t0, t1, head, up = 0, wide = 1, shadows = fal
       mixer.stopAllAction(); act.play(); }
   }
   const baseRoots = base && !opt.base.bones ? (opt.base.only || []).map((k) => bones[k]).filter((b) => b && !(opt.base.only || []).some((x) => x !== Object.keys(bones).find((k) => bones[k] === b) && Object.keys(bones).find((k) => bones[k] === b.parent)?.startsWith(x))) : [];
-  window.trailShots = []; window.trailTips = []; window.headShots = []; window.floorLows = []; window.edgeShots = []; window.trailEdges = [];
+  window.trailShots = []; window.trailTips = []; window.trailPaths = []; window.headShots = []; window.floorLows = []; window.edgeShots = []; window.trailEdges = [];
   // THE MIXER WRITES A BONE ONLY WHEN ITS VALUE CHANGED since it last wrote it (three's PropertyMixer). What is done to the pose after
   // it - the shoulders raised, the head lifted, the fingers curled - is then never undone where a bone holds still: a swing with a
   // trail is posed 200 times to trace its path first, and an arm the clip keeps still was raised 200 times over - frame one showed it
@@ -585,7 +602,13 @@ window.frames = (clipName, dir, n, t0, t1, head, up = 0, wide = 1, shadows = fal
         const ribbon = fx ? fxDraw(fx, parts, te, (t1 - t0) / n, FX) : null;
         // (where the far end - a gun's muzzle - is on this picture, its px: the user moves the effect from there to where the DRAWN gun has it, bodyedit.py)
         if (fx) { const kk = Math.max(0, Math.min(fx.T.length - 1, Math.round((te - fx.T[0]) / fx.dt))), v = fx.tip[kk].clone().project(cam), cw = renderer.domElement.width, ch = renderer.domElement.height;
-          window.trailTips.push([+((v.x + 1) / 2 * cw).toFixed(1), +((1 - v.y) / 2 * ch).toFixed(1), cw, ch]); } else window.trailTips.push(null);
+          window.trailTips.push([+((v.x + 1) / 2 * cw).toFixed(1), +((1 - v.y) / 2 * ch).toFixed(1), cw, ch]);
+          // (and the far end's whole path over the last frames, densely, on this picture: a bolt drawn along it - with one point a frame, a
+          //  sweep round the body, seen from the side as a flat ellipse, could not be told from a curl - the user: "a horizontal arc?")
+          const back = ((FX.bolt && FX.bolt.span) || 3) * (t1 - t0) / n, pts = [];
+          for (let q = 0; q <= 32; q++) { const tq = Math.max(fx.T[0], te - back + back * q / 32), k2 = Math.max(0, Math.min(fx.T.length - 1, Math.round((tq - fx.T[0]) / fx.dt))), v2 = fx.tip[k2].clone().project(cam);
+            pts.push([+((v2.x + 1) / 2 * cw).toFixed(1), +((1 - v2.y) / 2 * ch).toFixed(1)]); }
+          window.trailPaths.push(pts); } else { window.trailTips.push(null); window.trailPaths.push(null); }
         if (!ribbon) { window.trailShots.push(null); window.trailEdges.push(false); continue; }
         renderer.clear(); renderer.autoClear = false;
         if (ribbon.userData.mass) massPass(ribbon.userData.mass, FX.mass);

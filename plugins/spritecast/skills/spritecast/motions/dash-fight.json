@@ -1,0 +1,7 @@
+{"clips": {"idle": {"src": "quaternius/UAL1_Standard.glb#Sword_Idle"},
+           "dash": {"src": "quaternius/UAL2_Standard.glb#Sword_Dash"}},
+ "upright": [6, 10],
+ "blend": 0.15,
+ "steps": [{"clip": "idle", "secs": 0.6, "loop": true},
+           {"clip": "dash"},
+           {"clip": "idle", "secs": 0.6, "loop": true}]}

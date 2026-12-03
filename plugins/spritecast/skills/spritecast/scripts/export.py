@@ -22,6 +22,9 @@ so an engine shows shadow frame i under body frame i and never reads a table. A 
 goes along as a third sprite over the body, played at its own pace (it may have two cells to each body frame), its cells laid out as
 near square as they go - over several sheets (<key>-effect.png, -effect-2.png ...) where one would pass 4096 px a side, which every
 engine reads in order (Aseprite takes the cells from the strip).
+A shot's BULLET (creature.json "bullet": a sprite the game sends, not a layer of the body) goes along too: Godot and Phaser send it on
+the frame it fires on, from the muzzle (Godot: the `fired(bullet)` signal, spritecast_bullet.gd, `bullet.hit()` for the burst; Phaser:
+`onShot(bullet)`, `bullet.hit()`); Unity's prefab sends it too (SpriteCastShooter, its `Fired` event; SpriteCastBullet.Hit() for the burst), Aseprite gets its strips beside the file.
 
 A pixel PROP (<name>/out-pixel, with pixel.json) is handed on to propexport.py: Godot and Phaser, with its baked shadow, a lamp's light,
 the wind in it, where it is in the way and how to shade a character in its shadow."""
@@ -40,7 +43,7 @@ def load(out):
     if not f.exists(): sys.exit(f'{f} not found: give the folder `finish` wrote (<name>/out). A pixel set (pixel.json) is not read yet.')
     d = json.loads(f.read_text()); an = []
     global SHADOW_ALPHA; SHADOW_ALPHA = d.get('shadow_alpha', 0.3)          # (0.56 for shadows as light falls - since 0.20; 0.3 for the old hard shape)
-    def add(action, facing, file, cell, anchor, fps, loop, sh, fx=None):
+    def add(action, facing, file, cell, anchor, fps, loop, sh, fx=None, bu=None):
         p = out / file
         if not p.exists(): return
         w = Image.open(p).width; n = max(1, round(w / cell[0]))
@@ -49,14 +52,15 @@ def load(out):
         sh = [(out / x['file'], x['offset']) for x in sh if (out / x['file']).exists()]
         an.append(dict(action=action, facing=facing, file=p, n=n, cell=list(cell), anchor=[round(anchor[0] * cell[0], 1), round(anchor[1] * cell[1], 1)],
                        fps=fps, loop=loop, shadows=sh if len(sh) == n else [],
-                       fx=dict(file=out / fx['file'], cell=fx['frame'], offset=fx['offset'], n=fx.get('frames', n), per=fx.get('per_frame', 1)) if fx and (out / fx['file']).exists() else None))
+                       fx=dict(file=out / fx['file'], cell=fx['frame'], offset=fx['offset'], n=fx.get('frames', n), per=fx.get('per_frame', 1)) if fx and (out / fx['file']).exists() else None,
+                       bu=dict(bu, file=out / bu['file'], impact=dict(bu['impact'], file=out / bu['impact']['file'])) if bu and (out / bu['file']).exists() and (out / bu['impact']['file']).exists() else None))
     S = d.get('shadows', {})
     for dr in FACINGS:
         if dr in d.get('walk', {}): add('walk', dr, d['walk'][dr], d['frame'], d['anchor'], d['fps'], True, S.get('walk', {}).get(dr))
         if dr in d.get('idle', {}): add('idle', dr, d['idle'][dr], d['frame'], d['anchor'], d['fps'], True, S.get('idle', {}).get(dr))
     for a, v in d.get('actions', {}).items():
         for dr in FACINGS:
-            if dr in v.get('strips', {}): add(a, dr, v['strips'][dr], v['frame'], v['anchor'], v.get('fps', d['fps']), v.get('loop', True), v.get('shadows', {}).get(dr), v.get('trail', {}).get(dr))
+            if dr in v.get('strips', {}): add(a, dr, v['strips'][dr], v['frame'], v['anchor'], v.get('fps', d['fps']), v.get('loop', True), v.get('shadows', {}).get(dr), v.get('trail', {}).get(dr), v.get('bullet', {}).get(dr))
     sit = d.get('sit')
     if sit:          # one seated frame a facing; its anchor is the SEAT (where the body rests), not the feet
         for dr in FACINGS:
@@ -121,12 +125,64 @@ def prepare(an, dst):
             for f in dst.glob(f"{a['key']}-effect-*.png"):          # (an earlier export's further sheets, no longer used)
                 if f.name not in {x['png'] for x in sheets}: f.unlink()
             a['effect'] = dict(png=sheets[0]['png'], cell=a['fx']['cell'], offset=a['fx']['offset'], n=n, per=a['fx']['per'], cols=sheets[0]['cols'], sheets=sheets)
+        a['shot'] = None
+        if a.get('bu'):
+            # A SHOT'S BULLET: a sprite of its own the game sends from the muzzle on the frames it fires on (`fire`: {frame, at} - `at` px from
+            # the feet), along `dir` at `speed` px a second, `head` its point in the cell; `impact` the burst for where it lands
+            b = a['bu']; png, ipng = f"{a['key']}-bullet.png", f"{a['action']}-impact.png"
+            shutil.copyfile(b['file'], dst / png); shutil.copyfile(b['impact']['file'], dst / ipng); ax, ay = a['anchor']
+            a['shot'] = dict(png=png, cell=b['frame'], n=b['frames'], fps=b['fps'], head=b['head'], dir=b['dir'], speed=b['speed'],
+                             fire=[dict(frame=f['frame'], at=[round(f['at'][0] - ax, 1), round(f['at'][1] - ay, 1)]) for f in b['fire']],
+                             impact=dict(png=ipng, cell=b['impact']['frame'], n=b['impact']['frames'], fps=b['impact']['fps'], center=b['impact']['center']))
 
 
 def ident(s): return re.sub(r'\W', '_', s)
 
 
 # ---------------------------------------------------------------- Godot 4
+GODOT_BULLET = """extends Sprite2D
+## A shot's bullet, sent by a SpriteCast character on the frame it fires on. It flies along `velocity` (px a second), its frames
+## turning at `fps`, and frees itself after `life` seconds; hit() shows the burst where it is and frees it.
+
+var velocity := Vector2.ZERO
+var fps := 24.0
+var life := 2.0
+var impact := {}
+var here := ""
+var _t := 0.0
+
+func _process(delta: float) -> void:
+\tposition += velocity * delta
+\t_t += delta
+\tframe = int(_t * fps) % hframes
+\tif _t >= life:
+\t\tqueue_free()
+
+## the burst where it landed, then gone
+func hit() -> void:
+\tif not impact.is_empty():
+\t\tvar tex: Texture2D = load(here.path_join(impact["png"]))
+\t\tvar sf := SpriteFrames.new()
+\t\tsf.set_animation_loop(&"default", false)
+\t\tsf.set_animation_speed(&"default", impact["fps"])
+\t\tfor i in impact["n"]:
+\t\t\tvar at := AtlasTexture.new()
+\t\t\tat.atlas = tex
+\t\t\tat.region = Rect2(i * impact["cell"].x, 0, impact["cell"].x, impact["cell"].y)
+\t\t\tsf.add_frame(&"default", at)
+\t\tvar burst := AnimatedSprite2D.new()
+\t\tburst.sprite_frames = sf
+\t\tburst.centered = false
+\t\tburst.offset = -impact["center"]
+\t\tget_parent().add_child(burst)
+\t\tburst.global_position = global_position
+\t\tburst.scale = scale
+\t\tburst.animation_finished.connect(burst.queue_free)
+\t\tburst.play(&"default")
+\tqueue_free()
+"""
+
+
 def godot(an, dst, name):
     prepare(an, dst)
     def frames(which):          # a SpriteFrames resource of the body strips, of the shadow strips, or of the effects' (at their own pace)
@@ -150,6 +206,17 @@ def godot(an, dst, name):
         so = a['shadow']['offset'] if a['shadow'] else [0, 0]; eo = a['effect']['offset'] if a['effect'] else [0, 0]
         rows.append(f'\t&"{ident(a["key"])}": [Vector2({-a["anchor"][0]}, {-a["anchor"][1]}), Vector2({so[0] - a["anchor"][0]}, {so[1] - a["anchor"][1]}), Vector2({eo[0] - a["anchor"][0]}, {eo[1] - a["anchor"][1]})],')
     first = ident(next((a for a in an if a['action'] == 'idle'), an[0])['key'])
+    v2 = lambda q: f'Vector2({q[0]}, {q[1]})'
+    shot_rows = []
+    for a in an:
+        s = a.get('shot')
+        if not s: continue
+        fire = ', '.join(f"{f['frame']}: {v2(f['at'])}" for f in s['fire']); im = s['impact']
+        shot_rows.append('\t&"%s": {"png": "%s", "n": %d, "fps": %s, "head": %s, "dir": %s, "speed": %s, "fire": {%s}, '
+                         '"impact": {"png": "%s", "cell": %s, "n": %d, "fps": %s, "center": %s}},'
+                         % (ident(a['key']), s['png'], s['n'], s['fps'], v2(s['head']), v2(s['dir']), s['speed'], fire, im['png'], v2(im['cell']), im['n'], im['fps'], v2(im['center'])))
+    if shot_rows: (dst / 'spritecast_bullet.gd').write_text(GODOT_BULLET)
+    else: (dst / 'spritecast_bullet.gd').unlink(missing_ok=True)
     (dst / f'{name}.gd').write_text(f'''extends Node2D
 ## {name}, written by SpriteCast's export.py. The node's position is the point between the feet (on a seat: where the body rests).
 ##   play("walk", "south-east")      facings: south, south-east, east, north-east, north, north-west, west, south-west
@@ -158,9 +225,18 @@ def godot(an, dst, name):
 ## with none shown yet, the one turned more toward the viewer.
 ## Each animation has its own frame size, so the Body's, the Shadow's and the Effect's offsets are set per animation, from the table below.
 ## Effect: what a swing leaves in the air (water, flame, leaves ...), over the body; it runs at its own pace beside the body's frames.
+## A shot's bullet: sent from the muzzle on the frame it fires on, into this node's parent (it flies on when the character moves);
+## `fired(bullet)` hands it to you - test its hits as you like and call bullet.hit() for the burst where it lands (it frees itself
+## after `life` seconds).
+
+signal fired(bullet: Node2D)
 
 const OFFSETS := {{   # animation: [body offset, shadow offset, effect offset] from the feet, px
 {chr(10).join(rows)}
+}}
+
+const SHOTS := {{   # animation: its bullet - "fire": {{frame: where it leaves, px from the feet}}
+{chr(10).join(shot_rows)}
 }}
 
 @onready var body: AnimatedSprite2D = $Body
@@ -168,8 +244,33 @@ const OFFSETS := {{   # animation: [body offset, shadow offset, effect offset] f
 @onready var effect: AnimatedSprite2D = $Effect
 
 func _ready() -> void:
-\tbody.frame_changed.connect(func(): shadow.frame = body.frame)
+\tbody.frame_changed.connect(_on_frame)
 \tplay_named(&"{first}")
+
+func _on_frame() -> void:
+\tshadow.frame = body.frame
+\tvar s = SHOTS.get(body.animation)
+\tif s != null and s["fire"].has(body.frame):
+\t\tshoot(s, s["fire"][body.frame])
+
+## sends a bullet as an animation's shot asks, from `at` (px from the feet) - on its fire frames by itself; call it for one more
+func shoot(s: Dictionary, at: Vector2) -> Node2D:
+\tvar here: String = get_script().resource_path.get_base_dir()
+\tvar b := Sprite2D.new()
+\tb.set_script(load(here.path_join("spritecast_bullet.gd")))
+\tb.texture = load(here.path_join(s["png"]))
+\tb.hframes = s["n"]
+\tb.centered = false
+\tb.offset = -s["head"]
+\tb.fps = s["fps"]
+\tb.velocity = s["dir"] * s["speed"] * global_scale.x
+\tb.impact = s["impact"]
+\tb.here = here
+\tget_parent().add_child(b)
+\tb.global_position = global_position + at * global_scale
+\tb.scale = global_scale
+\tfired.emit(b)
+\treturn b
 
 const FACINGS := ["south", "south-east", "east", "north-east", "north", "north-west", "west", "south-west"]
 var facing_shown := ""
@@ -214,6 +315,7 @@ func play_named(anim: StringName, restart := false) -> void:
 \tbody.play(anim)
 \tbody.frame = 0
 \tshadow.frame = 0
+\t_on_frame()
 \tif effect.visible:
 \t\teffect.play(anim)
 \t\teffect.frame = 0
@@ -250,7 +352,7 @@ centered = false
 # ---------------------------------------------------------------- Phaser 3
 def phaser(an, dst, name):
     prepare(an, dst)
-    A = {a['key']: dict(png=a['png'], n=a['n'], cell=a['cell'], anchor=a['anchor'], fps=a['fps'], loop=a['loop'], shadow=a['shadow'], effect=a['effect']) for a in an}
+    A = {a['key']: dict(png=a['png'], n=a['n'], cell=a['cell'], anchor=a['anchor'], fps=a['fps'], loop=a['loop'], shadow=a['shadow'], effect=a['effect'], **({'shot': a['shot']} if a.get('shot') else {})) for a in an}
     first = next((a for a in an if a['action'] == 'idle'), an[0])['key']
     (dst / f'{name}.js').write_text(f'''// {name}, written by SpriteCast's export.py - an ES module for Phaser 3.
 //   import * as {ident(name)} from './{name}.js'
@@ -276,6 +378,10 @@ export function preload(scene, base = '') {{
     scene.load.spritesheet(key(k), base + a.png, {{ frameWidth: a.cell[0], frameHeight: a.cell[1] }})
     if (a.shadow) scene.load.spritesheet(key(k) + ':shadow', base + a.shadow.png, {{ frameWidth: a.shadow.cell[0], frameHeight: a.shadow.cell[1] }})
     if (a.effect) for (const [t, s] of sheets(k, a)) scene.load.spritesheet(t, base + s.png, {{ frameWidth: a.effect.cell[0], frameHeight: a.effect.cell[1] }})
+    if (a.shot) {{
+      scene.load.spritesheet(key(k) + ':bullet', base + a.shot.png, {{ frameWidth: a.shot.cell[0], frameHeight: a.shot.cell[1] }})
+      scene.load.spritesheet(key(k) + ':impact', base + a.shot.impact.png, {{ frameWidth: a.shot.impact.cell[0], frameHeight: a.shot.impact.cell[1] }})
+    }}
   }}
 }}
 
@@ -285,16 +391,22 @@ export function create(scene) {{
       scene.anims.create({{ key: key(k), frames: scene.anims.generateFrameNumbers(key(k), {{ start: 0, end: a.n - 1 }}), frameRate: a.fps, repeat: a.loop ? -1 : 0 }})
     if (a.effect && !scene.anims.exists(key(k) + ':effect'))          // a swing's effect: `per` cells to each body frame, so at `per` times the pace; its frames run on from one sheet to the next
       scene.anims.create({{ key: key(k) + ':effect', frames: sheets(k, a).flatMap(([t, s]) => scene.anims.generateFrameNumbers(t, {{ start: 0, end: (s.n ?? a.effect.n) - 1 }})), frameRate: a.fps * a.effect.per, repeat: a.loop ? -1 : 0 }})
+    if (a.shot && !scene.anims.exists(key(k) + ':bullet')) {{          // a shot's bullet, flickering as it flies, and the burst where it lands
+      scene.anims.create({{ key: key(k) + ':bullet', frames: scene.anims.generateFrameNumbers(key(k) + ':bullet', {{ start: 0, end: a.shot.n - 1 }}), frameRate: a.shot.fps, repeat: -1 }})
+      scene.anims.create({{ key: key(k) + ':impact', frames: scene.anims.generateFrameNumbers(key(k) + ':impact', {{ start: 0, end: a.shot.impact.n - 1 }}), frameRate: a.shot.impact.fps, repeat: 0 }})
+    }}
   }}
 }}
 
 // A character on the scene: the body sprite, its shadow under it, and over it the effect of a swing (water, flame, leaves ...: shown
 // only in the animations that have one). `depth` is the body's; the shadow is drawn at shadowDepth, the effect at effectDepth.
-export function add(scene, x, y, {{ scale = 1, depth = 0, shadowDepth = -1, effectDepth = depth + 1 }} = {{}}) {{
+// A shot's bullet is sent from the muzzle on the frame it fires on: onShot(bullet) hands it to you (test its hits as you like; bullet.hit()
+// shows the burst where it is and removes it); it flies on its own and is removed after `life` seconds. c.bullets: those flying.
+export function add(scene, x, y, {{ scale = 1, depth = 0, shadowDepth = -1, effectDepth = depth + 1, onShot = null, life = 2 }} = {{}}) {{
   const shadow = scene.add.sprite(x, y, key({json.dumps(first)}) + ':shadow', 0).setAlpha(SHADOW_ALPHA).setDepth(shadowDepth)
   const body = scene.add.sprite(x, y, key({json.dumps(first)}), 0).setDepth(depth)
   const effect = scene.add.sprite(x, y, key({json.dumps(first)}), 0).setDepth(effectDepth).setVisible(false)
-  const c = {{ body, shadow, effect, x, y, scale, current: null, facing: null,
+  const c = {{ body, shadow, effect, x, y, scale, current: null, facing: null, bullets: [],
     has(action, facing) {{ return (action + '-' + facing) in ANIMS }},
     // the facing drawn for this action nearest to the one asked for (itself when it is drawn)
     nearest(action, facing) {{
@@ -328,7 +440,33 @@ export function add(scene, x, y, {{ scale = 1, depth = 0, shadowDepth = -1, effe
     setScale(s) {{ c.scale = s; body.setScale(s); shadow.setScale(s); effect.setScale(s); return c }},
     setDepth(d, sd = shadowDepth, ed = d + 1) {{ body.setDepth(d); shadow.setDepth(sd); effect.setDepth(ed); return c }},
     destroy() {{ body.destroy(); shadow.destroy(); effect.destroy() }},
+    // sends a bullet as the animation's shot asks, from `at` (px from the feet) - on its fire frames by itself; call it for one more
+    shoot(k, at) {{
+      const s = ANIMS[k] && ANIMS[k].shot
+      if (!s) return null
+      const b = scene.add.sprite(c.x + at[0] * c.scale, c.y + at[1] * c.scale, key(k) + ':bullet', 0).setOrigin(s.head[0] / s.cell[0], s.head[1] / s.cell[1])
+        .setScale(c.scale).setDepth(effectDepth).play(key(k) + ':bullet')
+      b.vx = s.dir[0] * s.speed * c.scale; b.vy = s.dir[1] * s.speed * c.scale; b.age = 0
+      b.hit = () => {{
+        const f = scene.add.sprite(b.x, b.y, key(k) + ':impact', 0).setOrigin(s.impact.center[0] / s.impact.cell[0], s.impact.center[1] / s.impact.cell[1])
+          .setScale(c.scale).setDepth(effectDepth).play(key(k) + ':impact')
+        f.once('animationcomplete', () => f.destroy()); b.destroy()
+      }}
+      c.bullets.push(b); if (onShot) onShot(b)
+      return b
+    }},
   }}
+  const fire = (anim, frame) => {{          // the frame the body shows now: a shot's bullet leaves on its fire frames
+    const k = anim.key.slice(NAME.length + 1), s = ANIMS[k] && ANIMS[k].shot
+    if (s) for (const f of s.fire) if (f.frame === frame.index - 1) c.shoot(k, f.at)
+  }}
+  body.on('animationstart', fire); body.on('animationupdate', fire)
+  const fly = (t, dt) => {{
+    for (const b of c.bullets) if (b.active) {{ b.x += b.vx * dt / 1000; b.y += b.vy * dt / 1000; b.age += dt / 1000; if (b.age >= life) b.destroy() }}
+    c.bullets = c.bullets.filter(b => b.active)
+  }}
+  scene.events.on('update', fly)
+  body.once('destroy', () => scene.events.off('update', fly))
   // the shadow shows the body's frame, read every step (a paused or hand-set frame is followed too)
   const follow = () => {{ const f = body.anims.currentFrame; if (f && shadow.visible && shadow.frame.name !== f.index - 1) shadow.setFrame(f.index - 1) }}
   scene.events.on('postupdate', follow)
@@ -399,6 +537,9 @@ def aseprite(an, dst, name):
         head = struct.pack('<IHHHHHIHIIB3xHBBhhHH84x', 128 + len(body_), 0xA5E0, len(frames), W, H, 32, 1, frames[0][1], 0, 0, 0, 0, 1, 1, 0, 0, 16, 16)
         assert len(head) == 128
         (dst / f'{name}-{action}.aseprite').write_bytes(head + body_)
+        for a in A:          # (a shot's bullet and its burst: strips of their own beside it - a sprite the game sends, not a layer of the body)
+            if a.get('bu'):
+                shutil.copyfile(a['bu']['file'], dst / f"{name}-{action}-{a['facing']}-bullet.png"); shutil.copyfile(a['bu']['impact']['file'], dst / f'{name}-{action}-impact.png')
 
 
 # ---------------------------------------------------------------- Unity
@@ -412,10 +553,13 @@ def unity(an, dst, name):
         name=name, pixels_per_unit=100, shadow_alpha=SHADOW_ALPHA, first=ident(first),
         anims=[dict(name=ident(a['key']), png=a['png'], n=a['n'], cell=a['cell'], anchor=a['anchor'], fps=a['fps'], loop=a['loop'],
                     shadow=a['shadow'] or dict(png='', cell=[0, 0], offset=[0, 0]),
-                    effect=a['effect'] or dict(png='', cell=[0, 0], offset=[0, 0], n=0, per=1, cols=1, sheets=[])) for a in an]), indent=1))
+                    effect=a['effect'] or dict(png='', cell=[0, 0], offset=[0, 0], n=0, per=1, cols=1, sheets=[]),
+                    **({'shot': a['shot']} if a.get('shot') else {})) for a in an]), indent=1))
     ed = dst / 'SpriteCast' / 'Editor'; ed.mkdir(parents=True, exist_ok=True)
     shutil.copyfile(Path(__file__).resolve().parent / 'unity' / 'SpriteCastImporter.cs', ed / 'SpriteCastImporter.cs')
     shutil.copyfile(Path(__file__).resolve().parent / 'unity' / 'SpriteCastFacing.cs', dst / 'SpriteCast' / 'SpriteCastFacing.cs')   # (runtime, not Editor/)
+    for f in ('SpriteCastShooter.cs', 'SpriteCastBullet.cs'):          # (runtime: a shot's bullet sent on its frame)
+        shutil.copyfile(Path(__file__).resolve().parent / 'unity' / f, dst / 'SpriteCast' / f)
 
 
 MAKERS = {'godot': godot, 'phaser': phaser, 'aseprite': aseprite, 'unity': unity}

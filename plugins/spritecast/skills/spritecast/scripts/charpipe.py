@@ -642,6 +642,7 @@ def render(s, d, only=None):
                 for k, u in enumerate(pg.evaluate('window.heldShots')): save(u, d / f'render/{name}-{dr}-{k}-held.png')     # the held thing alone
                 for k, u in enumerate(pg.evaluate('window.bodyShots')): save(u, d / f'render/{name}-{dr}-{k}-body.png')    # the body alone
                 info.setdefault('tips', {})[f'{name}-{dr}'] = pg.evaluate('window.trailTips')          # (the far end on each effect picture: where the effect starts)
+                info.setdefault('tip_paths', {})[f'{name}-{dr}'] = pg.evaluate('window.trailPaths')     # (and its path over the last frames: a bolt is drawn along it)
                 for k, (u, e) in enumerate(zip(pg.evaluate('window.trailShots'), pg.evaluate('window.trailEdges') or [])):   # the swing's trail alone (a slow frame has none)
                     if u: save(u, d / f'render/{name}-{dr}-{k}-t.png'); cut_ += [f'{name}-{dr}-{k}-t.png'] if e else []
             pg.evaluate('() => { window.wantHeld = false; return window.setTrail(null); }')

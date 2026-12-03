@@ -429,6 +429,15 @@
  },
  "muzzle": {
   "band": "none",
+  "bullet": {
+   "color": "#ff9a2a",
+   "metal": "#c8743a",
+   "length": 0.06,
+   "thick": 0.018,
+   "streak": 1.6,
+   "speed": 4.0,
+   "impact": 0.3
+  },
   "flash": {
    "image": "smooth/muzzle.png",
    "size": 0.34,
@@ -536,5 +545,69 @@
   "when": "always",
   "min": 0.08,
   "one_stroke": false
+ },
+ "lightning": {
+  "band": "none",
+  "color": "#fff6c8",
+  "color2": "#ff9a00",
+  "alpha": 1.0,
+  "when": "always",
+  "pieces": [
+   {
+    "image": "smooth/arc.png",
+    "rate": 14,
+    "carry": [
+     0.05,
+     0.2
+    ],
+    "out": [
+     0.1,
+     0.4
+    ],
+    "jitter": 0.12,
+    "life": [
+     0.08,
+     0.2
+    ],
+    "size": [
+     0.1,
+     0.16
+    ],
+    "turn": "spin",
+    "spin": 2.0,
+    "color": "#ffe680",
+    "additive": true
+   },
+   {
+    "image": "smooth/flare.png",
+    "rate": 5,
+    "carry": [
+     0.05,
+     0.15
+    ],
+    "out": [
+     0.0,
+     0.2
+    ],
+    "jitter": 0.1,
+    "life": [
+     0.1,
+     0.22
+    ],
+    "size": [
+     0.07,
+     0.11
+    ],
+    "color": "#fff4b0",
+    "additive": true
+   }
+  ],
+  "bolt": {
+   "span": 3,
+   "width": 0.02,
+   "forks": 2,
+   "color": "#ffaa14",
+   "burst": false
+  }
  }
 }

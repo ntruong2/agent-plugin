@@ -268,9 +268,54 @@ and laid over the body at its offset (charpipe.py, creature.py `cut`). Two style
 - **`"slash"`** - a cut: a picture laid along the band between the blade's tip and its middle (`"band": "image"`, `"band_image"`), tinted
   `"color2"` (its tail) to `"color"` (now); `"width_band"` (0.75; 1.0 the whole blade), `"span"` (how far back, in frames), `"alpha"`.
   Rain Girl's: `{"style": "slash", "color": "#fff3a0", "color2": "#ff9800", "width_band": 1.0, "span": 2.2, "band_image": "smooth/slashband-bold.png"}`.
-  The style keeps the whole recent arc (`"one_stroke": false`): cut at each turn, as the swing styles are, a Quaternius combo's band was gone
+  The band's path is smoothed (`"smooth"`, 0.05 of its length; 0 none) - laid out evenly along it, each point averaged with its neighbours, its
+  ends kept: as sampled it followed every wobble of the carried wrist and folded sharply where a combo's cut turned *(the user: "rounder?")*;
+  averaged over time instead, a fast cut's sweep came out shorter. The style keeps the whole recent arc (`"one_stroke": false`): cut at each turn, as the swing styles are, a Quaternius combo's band was gone
   in 7 of 8 frames.
+- **`"lightning"`** - a cut that leaves a bolt: `"trail": {"style": "lightning"}` - a jagged bolt drawn in the game's px along the blade tip's
+  last frames, on ONE circle fitted to them (a swing turns round the shoulder: a curve through a few frames' points kinked - the user:
+  "rounder?"), crackling only a little (`"bolt"`: `"span"` 3 frames, `"width"` 0.02 of the body's height, `"jag"` 0.012, `"forks"` 2, `"color"`), two strands and branches
+  round a white core, thin at its tail, and electric sparks and glints from the blade (Kenney's arc and flare). And *(the user: "a flash at the
+  tip as it cuts, a flicker as it fades")*: a star at the tip in the frame it moves fastest (`"flash"` 0.45 of the height, 0 none); the bolt
+  flickering out over the three frames after a swing ends. Then *(the user: "smooth the lightning too, and showier")*: its jags eased (`"jag"` 0.008), three thin
+  strands round it (`"strands"`), a soft crescent of its colour inside the arc, widening toward the blade (`"band"` 0.14 of the height; 0 none),
+  a wide glow, `"sparkles"` (5) along it, a streak of light through the flash along the cut; faint at the tail by its place along the arc.
+  A SIDEWAYS cut follows the blade's REAL path *(the user: "the first sideways cut - a horizontal arc?")* (a cut up or down keeps the circle
+  fitted to its tips - its big round crescent, round the body in a leap: the user, "why was it taken out?"; `"real_path": false` - the circle for all): the 3D records the tip's path over each
+  effect frame's last frames, densely (render.json "tip_paths"); with one point a frame, a sweep round the body - a flat ellipse from the side -
+  came out a short curl. Only the current stroke is drawn (cut where the path turns sharply round), and only while the tip is fast in the
+  newest frame (`"fast"`, 0.45 of its fastest): the rise and the return after a cut let the bolt flicker out instead of tracing a hook.
+  A SIDEWAYS cut (its stroke wide and flat) wraps the body in a RING of lightning at the blade's height *(the user: "round the character, as
+  the ring round her before")* - from the cut's first frame for four, spreading a little and fading, its far (upper) half hidden where the drawn
+  body is, the near half over it (`"ring"`: false none; `"ring_flat"` 0.25, its height to its width); such a stroke has no crescent fill (it lay
+  across the body as a haze).
+  For WEIGHT *(the user: "the motion feels flippant - heavier?")*: the play order held where it matters (`out/plays.json`, bodyedit.py) - the
+  wind-up three times as long, the swing quick, the HIT held three frames, the return slow (Rain Girl's slash `[0, 1,1,1, 2, 3,3,3, 4, 5,5,
+  6,6, 7,7]`). And the lightning made for it *(the user: "polish the effects")*: the flash moves to the HIT - the frame after the tip's fastest,
+  where a game holds the blade - a star and a long streak along the cut (`"burst"`: true adds short bolts flung out from the tip - off: the
+  user, "the flash alone, no burst"), a small
+  glint the frame after; a dozen sparks flung along the cut fall from it and go out in half a second (`"sparks"` 12); and every frame's bolt is
+  drawn in `"variants"` (3) - "per_frame" cells to a body frame, the crackle and the sparks a little on in each: a frame held shows them in turn,
+  the lightning alive in the still picture, its brightness pulsing as well (`"pulse"` [1, 0.6, 0.85] - the user: "the motion still,
+  the effect's brightness changing"). Round the body too *(the user: "lightning round her, besides the blade's trace")*: an
+  AFTERIMAGE in a cut's fast frames - the body's last two poses a glowing outline of the bolt's colour, nothing where the body is now
+  (`"after"` 0.5; 0 none); the BODY ALIGHT at each hit *("the character lit up, bright")* - washed with light and a halo, rising the frame
+  before, brightest at the hit, gone over two after, as strong as the hit (`"glow"` 0.6); and at the strongest hits a STRIKE from the
+  tip down into the ground, branching, a splash of short bolts along it, three frames (`"strike"` 0.75 - a hit at least that fast against
+  the fastest; 0 none). Each its own layer (after, glow, strike), turned off by frame in bodyedit.py. Drawn by `cut`, not in 3D: a
+  bolt picture laid along a sprite-sized arc was squeezed into a golden smear *(the user: "the water is a pity in this move - lightning?")*.
 - Blended normally on the clear effect layer (added, they left no opacity there - the game lays the layer over the sprite anyway).
+- **The bullet** *(the user: "the gun has no bullet" - "orange, like the muzzle flash")* - the "muzzle" style's `"bullet"` (`"metal"`
+  #c8743a, `"length"` 0.06 and `"thick"` 0.018 of the height, `"streak"` 1.6 its length, `"color"` #ff9a2a the streak's and the burst's,
+  `"speed"` 4 heights a second, `"impact"` 0.3 the burst's size; `"bullet"`: null none): `cut` draws the bullet as a real one looks *(the user,
+  showing real bullets: "a bullet looks like this" - a first glowing tracer read as a blob)* - a pointed copper slug, a cylinder lit from above
+  with a groove near its base, a faint orange streak behind it - as `out/<move>-bullet.png` (3 frames, 24 fps, the streak changing)
+  and the burst where it lands as `out/<move>-impact.png` (5 frames). Not in the body's sheet: a bullet crosses the screen. creature.json
+  `"bullet"` {file, frame, frames, fps, head (its point in the cell), dir [1, 0] (east; mirrored with the sprite), speed (px a second),
+  fire [{frame, at}] - the frames the flash is in, each first of a run; `at` the muzzle in the body frame's px, as marked in bodyedit.py
+  (saved again with it) or the 3D's, impact {file, frame, frames, fps, center}}: the game spawns it at `at` on that frame and moves it.
+  `character.json` carries it per facing, in the play order (west mirrored, flying left); `export.py` sends it in Godot, Phaser and Unity by itself
+  (`fired(bullet)` / `onShot(bullet)` / SpriteCastShooter's `Fired`, then `hit()` / `Hit()` for the burst), and hands Aseprite its strips.
 - **The muzzle on the DRAWN frames** *(the user: "the drawn gun is not quite where the 3D one is - mark it on the generated pictures")* -
   `bodyedit.py`'s **Muzzle** mode, for a move with an effect: the 3D muzzle shown on each drawn frame (`"tips"` in the trail, recorded at render),
   click where the drawn gun's muzzle is (the arrow keys nudge it 0.5 px, Shift 5), Save: `out/fx-points.json`, and each effect cell moved by that
@@ -282,6 +327,17 @@ and laid over the body at its offset (charpipe.py, creature.py `cut`). Two style
 B -> C -> Sword_Idle), and the actions cut from it: `ready` (the stance, 4 frames, looped), each attack WITH its return to the stance (the slash
 8 frames, the combo 10). Drawn so, the moves meet where the stance is. In `compose.py`: `"blend"` (0.2 between the stance and an attack, 0.05
 between cuts that start where the one before ends), a step's `"ground": false` for a leap (and the action `"air": true`).
+
+**A lightning dash** *(the user: "an effect like a lightning-flash dashing cut - with what we have")* - `dashfx.py`, free, for a move drawn in place
+that the game carries across in an instant (a lunge, a dashing cut: Quaternius's `Sword_Dash`, baked with its ready stance by `motions/dash-fight.json`):
+`python dashfx.py hero.json dash --distance 700 --cross 2,3 --land 4 --preview dash.mp4 --bg field.png`. The body crosses `--distance` px in
+`--cross-time` (0.13 s) showing the `--cross` frames (the lunge held: its strides hidden by the speed), lands on `--land` and holds it `--hold` s;
+left behind: a jagged bolt along the path at `--height` of the body (two strands and `--forks` branches, a glow of `--color` round a white core,
+flickering out), `--ghosts` light afterimages where it passed, a flash where it left and a bigger one where it landed, sparks round the crouch
+before and the landing after (Kenney's flare and arc, tinted). Written for the game: `out/<move>-dash.png` (a grid, laid in the WORLD at the dash's
+start, not on the body) and `out/<move>-dash.json` - its offset from the start's anchor, 30 frames a second, a `"timeline"` of the body's frame and
+its x for each effect frame, and `"strike"` (the frame it lands: the hit, the camera shake). The preview darkens the scene while the bolt is out:
+on a bright meadow the bolt was lost (Rain Girl's, 288 px tall: drawn $0.07, the rest free).
 
 ## Seen from above (`"view": "above"`)
 For an isometric or top-down game: the mannequin's walk rendered by a game camera 30° above (`"pitch"`), in all eight facings
@@ -415,6 +471,15 @@ as drawn. A person's frames have 8 % of room over the head either way.
 
 **`"take": [1, 3, 5]`** in an action: only those of its drawn frames kept (from 0), in that order - a stop drawn in 6 frames played in 3,
 nothing drawn again.
+
+**Effects in the editor** *(the user: "does the editor show the effects? turn them off and on frame by frame")* - a move's effect is drawn
+over its frames in the thumbnails, the play order and both plays (its "per_frame" cells in turn, as a game shows them; **Effects** hides
+them). Under each frame, **⚡ on / off** turns the effect off on that drawn frame - saved at once to `out/fx-off.json` {move: [frame, ...]},
+those cells made empty in the game's strip (`out/<move>-trail-full.png` keeps it whole) and laid on again after every `cut`.
+And by KIND *(the user: "by kind too")*: a lightning's effect is cut in layers - `out/<move>-trail-layers/`: `3d` (the sparks and glints the
+3D lets go off the blade), `bolt` (the blade's bolt, its crescent and glow, flickering out), `flash` (the hit's star and streak), `ring`, `sparks`
+(falling) - laid together into the game's strip. Under the thumbnails, each kind's checkbox for the frame being set, and for every frame;
+`out/fx-off.json` {move: {"*": [frames] - all of it, "ring": [frames], ...}}.
 
 ## What `cut` finishes, as charpipe.py's `finish` does for a character over its own 3D model
 - **The engines' files for every set**: `out/character.json` - a side view (painted or pixel art, a person or a creature: east as cut, west

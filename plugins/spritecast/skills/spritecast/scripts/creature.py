@@ -354,7 +354,9 @@ def render_once(spec, text, copied=False):
     rj = spec.parent / 'mannequin/render/render.json'
     # (and not older than the renderer: an update that changes how a mannequin is rendered - its eyes in 0.32, its shadow's sun in 0.33 - renders
     # it anew; by the spec alone the README's stag, wolf and herbalist kept the eyeless renders of the day before - the user: "the woman has no eyes")
-    made_by = max((HERE / f).stat().st_mtime for f in ('render_char.html', 'charpipe.py'))
+    # (and not older than the effects either: a trail's style or picture changed - a bolder lightning band - left the old trail renders in place)
+    made_by = max([(HERE / f).stat().st_mtime for f in ('render_char.html', 'charpipe.py')] + [f.stat().st_mtime for f in (HERE.parent / 'effects').glob('*.json')]
+                  + [f.stat().st_mtime for f in (HERE.parent / 'effects' / 'smooth').glob('*.png')])
     if not copied and spec.exists() and spec.read_text() == text and rj.exists() and rj.stat().st_mtime > max(spec.stat().st_mtime, made_by):
         print('mannequin: its renders are there, of this same mannequin - not rendered again (delete mannequin/render to render it anew)'); return ''
     spec.write_text(text); return charpipe_render(spec)
@@ -1789,7 +1791,9 @@ def cut_action(s, d, name):
     note(d, name, meta)
     import bodyedit as BE          # (the proportions set by hand - bodyedit.py - laid on the new cut again)
     if tr and BE.apply_fx(d, name): print(f'  {name}: the effect moved to the muzzle marked on each drawn frame (out/fx-points.json)')
+    if tr and BE.apply_fx_off(d, name, fresh=True): print(f'  {name}: the effect turned off on the frames chosen by hand (out/fx-off.json) - out/{name}-trail-full.png is it whole')
     if BE.apply_edits(d, name): print(f'  {name}: the changes made by hand (out/{name}-edits.json) laid on it again - out/{name}-cut.png is the cut without them')
+    if tr and cut_bullet(s, d, name) and BE.bullet_at(d, name): print(f'  {name}: its bullet - out/{name}-bullet.png and out/{name}-impact.png, fired on frames {[f["frame"] for f in json.loads((d / "out/creature.json").read_text())[name]["bullet"]["fire"]]}')
     print(f'cut: {d / f"out/{name}.png"}  cell {cw2}x{ch2}, {n} frames' + (f'; its trail {d / f"out/{name}-trail.png"}: {tr["frames"]} cells of {tr["frame"][0]}x{tr["frame"][1]}, '
                                                                           f'{tr["per_frame"]} to a frame, at {tr["offset"]} from the frame\'s corner' if tr else ''))
 
@@ -1827,20 +1831,426 @@ def cut_trail(s, d, name, info, at, scale):
         if not b: continue
         (u0, v0), (u1, v1) = at(b[0] * r, b[1] * r, i // tx), at(b[2] * r, b[3] * r, i // tx); cs[i] = (im.crop(b), (u0, v0, u1, v1))
     if not cs: return None
-    U0 = min(v[1][0] for v in cs.values()); V0 = min(v[1][1] for v in cs.values()); U1 = max(v[1][2] for v in cs.values()); V1 = max(v[1][3] for v in cs.values())
-    tw, th = max(1, round(U1 - U0)), max(1, round(V1 - V0)); st = Image.new('RGBA', (tw * n * tx, th), (0, 0, 0, 0))
-    for i, (im, (u0, v0, u1, v1)) in cs.items():
-        c = im.resize((max(1, round(u1 - u0)), max(1, round(v1 - v0))), Image.LANCZOS); st.alpha_composite(c, (i * tw + round(u0 - U0), round(v0 - V0)))
-    st.save(d / f'out/{name}-trail.png', optimize=True)
-    # (the far end - a gun's muzzle - on each effect cell, in the body frame's px: where the effect starts; bodyedit.py moves the effect from
-    #  there to where the DRAWN gun has it)
+    # (the far end - a gun's muzzle, a blade's tip - on each effect cell, in the body frame's px: where the effect starts; bodyedit.py moves the
+    #  effect from there to where the DRAWN gun has it; a "bolt" is drawn along it)
     rj = d / 'mannequin/render/render.json'; tips_r = (json.loads(rj.read_text()).get('tips') or {}).get(f'{name}-east') if rj.exists() else None; tips = []
     for i in range(n * tx):
         tp = tips_r[i] if tips_r and i < len(tips_r) else None
         if tp: rr = Wr / tp[2]; u_, v_ = at(tp[0] * rr, tp[1] * rr, i // tx); tips.append([round(u_, 1), round(v_, 1)])
         else: tips.append(None)
+    paths_r = (json.loads(rj.read_text()).get('tip_paths') or {}).get(f'{name}-east') if rj.exists() else None; paths = []
+    for i in range(n * tx):
+        pp = paths_r[i] if paths_r and i < len(paths_r) else None; rr = Wr / tips_r[i][2] if pp and tips_r and i < len(tips_r) and tips_r[i] else 1.0
+        paths.append([list(at(x * rr, y * rr, i // tx)) for x, y in pp] if pp else None)
+    U0 = min(v[1][0] for v in cs.values()); V0 = min(v[1][1] for v in cs.values()); U1 = max(v[1][2] for v in cs.values()); V1 = max(v[1][3] for v in cs.values())
+    bo = (CP.effect_of(tr, d) or {}).get('bolt'); hpx = float(s.get('height') or 144)
+    if bo and any(tips):
+        pad = hpx * 0.12; P_ = [p for p in tips if p] + [q for pp in paths if pp for q in pp]
+        U0, V0 = min(U0, min(p[0] for p in P_) - pad), min(V0, min(p[1] for p in P_) - pad); U1, V1 = max(U1, max(p[0] for p in P_) + pad), max(V1, max(p[1] for p in P_) + pad)
+        if (CP.effect_of(tr, d) or {}).get('bolt', {}).get('ring', True):     # (room for a ring round the body: as far the other side of it as the tip reaches this side)
+            xs_ = [p[0] for p in P_]; mid = (min(xs_) + max(xs_)) / 2; reach = (max(xs_) - min(xs_)) / 2 * 1.3 + pad
+            U0, U1 = min(U0, mid - reach * 1.4), max(U1, mid + reach * 1.4)
+    body = None
+    if bo and (d / f'out/{name}.png').exists():                       # (the drawn body, frame by frame - a ring round it goes behind it there)
+        bs = Image.open(d / f'out/{name}.png').convert('RGBA'); bw_ = bs.width // n; body = [np.asarray(bs.crop((i * bw_, 0, (i + 1) * bw_, bs.height)).getchannel('A')) for i in range(n)]
+        bb_ = [np.nonzero(b > 40) for b in body]; bb_ = [(x.min(), y.min(), x.max(), y.max()) for y, x in bb_ if len(x)]
+        if bb_ and any(tips):                                          # (room for the body's afterimage, and down to the ground for a strike)
+            # (with room for the glow round the body - its halo and the afterimage's soft edge reach ~0.15 of the height past it: cut flat
+            #  at the cell's top, the user: "the effect is cut off at the top")
+            pad = hpx * 0.12; gpad = hpx * 0.16; U0, V0 = min(U0, min(b[0] for b in bb_) - gpad), min(V0, min(b[1] for b in bb_) - gpad)
+            U1, V1 = max(U1, max(b[2] for b in bb_) + gpad), max(V1, max(b[3] for b in bb_) + pad * 0.5)
+    tw, th = max(1, round(U1 - U0)), max(1, round(V1 - V0)); st = Image.new('RGBA', (tw * n * tx, th), (0, 0, 0, 0))
+    for i, (im, (u0, v0, u1, v1)) in cs.items():
+        c = im.resize((max(1, round(u1 - u0)), max(1, round(v1 - v0))), Image.LANCZOS); st.alpha_composite(c, (i * tw + round(u0 - U0), round(v0 - V0)))
+    shutil.rmtree(d / f'out/{name}-trail-layers', ignore_errors=True)          # (layers of an effect cut before - none unless drawn again below)
+    if bo and any(tips):
+        # VARIANTS: each frame's bolt drawn `variants` times (3), its crackle and its falling sparks a little on in each - "per_frame" cells to a
+        # body frame: a frame held (a cut's hit held still) shows them in turn, the lightning alive in the still picture (the user: "polish it")
+        bd = bo if isinstance(bo, dict) else {}; V = max(1, int(bd.get('variants', 3))) if tx == 1 else 1; fps_ = float(s['actions'][name].get('fps') or 12)
+        lys = [bolt_cells(st, tips, tw, th, round(U0), round(V0), hpx, bd, tr, paths, body, seed=11 + v, sub=v / V, fps=fps_) for v in range(V)]
+        # the layers, by kind: "3d" (what the 3D let go - sparks and glints off the blade) and those drawn here; each a strip of its own, laid
+        # together into the game's (out/<move>-trail-layers/<kind>.png: bodyedit.py turns a kind off on a frame - out/fx-off.json)
+        order = ['3d'] + [k for k in ('after', 'glow', 'bolt', 'flash', 'ring', 'strike', 'sparks') if any(k in l for l in lys)]
+        # its BRIGHTNESS PULSING too (the user: "a frame held after the move - the motion still, the effect's brightness changing"): variant v
+        # at `"pulse"`[v] of its brightness (1, 0.6, 0.85) - a held hit flickers, bright, dim, bright again (the 3D's own sparks as they are)
+        pu = [float(x) for x in (bd.get('pulse') or [1.0, 0.6, 0.85])]
+        full = {}
+        for k in order:
+            S_ = Image.new('RGBA', (tw * n * tx * V, th), (0, 0, 0, 0))
+            for i in range(n * tx):
+                for v in range(V):
+                    src = st if k == '3d' else lys[v].get(k)
+                    if src is None: continue
+                    cell = src.crop((i * tw, 0, (i + 1) * tw, th)); f_ = pu[v % len(pu)] if k != '3d' else 1.0
+                    if f_ != 1.0: cell.putalpha(cell.getchannel('A').point(lambda a_, f_=f_: min(255, round(a_ * f_))))
+                    S_.paste(cell, ((i * V + v) * tw, 0))
+            full[k] = S_
+        ld = d / f'out/{name}-trail-layers'; shutil.rmtree(ld, ignore_errors=True); ld.mkdir(parents=True)
+        st = Image.new('RGBA', (tw * n * tx * V, th), (0, 0, 0, 0))
+        for k in order: full[k].save(ld / f'{k}.png', optimize=True); st.alpha_composite(full[k])
+        tips = [tp for tp in tips for _ in range(V)]; tx *= V
+    st.save(d / f'out/{name}-trail.png', optimize=True)
     return {'file': f'{name}-trail.png', 'frame': [tw, th], 'offset': [round(U0), round(V0)], 'frames': n * tx, 'per_frame': tx, **({'tips': tips} if any(tips) else {})}
 
+
+def cut_bullet(s, d, name):
+    """THE GUN'S BULLET (the user: "the gun has no bullet - better to make one?" - "orange, like the muzzle flash"): a shot's effect style with a
+    "bullet" (effects.json "muzzle") - a glowing tracer, its head white-hot, its tail orange and fading (out/<move>-bullet.png, 3 frames that
+    flicker), and the burst where it lands (out/<move>-impact.png, 5 frames). Not in the body's sheet: a bullet crosses the screen, past any
+    cell - the game sends it: creature.json "bullet" {file, frame, frames, fps, head (its point in the cell), dir, speed (px a second),
+    fire: [{frame, at}] (the frames the flash is in, from the muzzle - bodyedit.bullet_at sets "at"), impact {...}}. → whether one was made"""
+    from PIL import ImageDraw
+    a = s['actions'][name]; bo = (CP.effect_of(a.get('trail'), d) or {}).get('bullet')
+    if not bo: return False
+    o = d / 'out'; cj = o / 'creature.json'; m = json.loads(cj.read_text()); tr = (m.get(name) or {}).get('trail')
+    if not tr: return False
+    hpx = float(s.get('height') or 144); col = tuple(int(str(bo.get('color', '#ff9a2a')).lstrip('#')[k:k + 2], 16) for k in (0, 2, 4))
+    # (the user, showing real bullets: "a bullet looks like this" - a metal slug, its nose pointed, a copper jacket: drawn as one, a cylinder
+    #  lit from above, a groove near its base, and behind it a faint streak of the flash's colour for its speed)
+    Lb = max(6.0, hpx * float(bo.get('length', 0.06))); R_ = max(1.5, hpx * float(bo.get('thick', 0.018)) / 2); Ls = Lb * float(bo.get('streak', 1.6))
+    metal = np.array([int(str(bo.get('metal', '#c8743a')).lstrip('#')[k:k + 2], 16) for k in (0, 2, 4)], float)
+    T = R_; w, h = round(Ls + Lb + R_ * 3), max(6, round(R_ * 6)); hx, hy = w - R_ * 1.0, h / 2
+    strip = Image.new('RGBA', (w * 3, h), (0, 0, 0, 0))
+    SS = 4; W4, H4 = w * SS, h * SS; yy, xx = np.mgrid[0:H4, 0:W4]; X_ = (xx + 0.5) / SS; Y_ = (yy + 0.5) / SS
+    u = (X_ - (hx - Lb)) / Lb; nose = 0.42                                              # (0 its base, 1 its point; the nose from halfway)
+    un = np.clip((u - nose) / (1 - nose), 0, 1); rad = R_ * np.where(u < nose, 1.0, (1 - un ** 1.5) ** 0.85)
+    v = (Y_ - hy) / np.maximum(rad, 1e-6); inside = (u >= 0) & (u <= 1) & (np.abs(v) <= 1)
+    nz = np.sqrt(np.clip(1 - v * v, 0, 1)); lam = np.clip(0.3 + 0.7 * (nz * 0.75 - v * 0.45), 0, 1.2)   # (lit from above, a little toward us)
+    spec = np.clip(1 - np.abs(v + 0.45) / 0.22, 0, 1) ** 2 * 0.9                         # a bright line along its top
+    rgb = metal[None, None, :] * lam[..., None] + 255 * spec[..., None] * np.array([1.0, 0.92, 0.8])
+    rgb = rgb * np.where((u > 0.16) & (u < 0.22), 0.55, 1.0)[..., None] * np.where(u < 0.05, 0.7, 1.0)[..., None]   # (the groove, the base's edge)
+    body = np.zeros((H4, W4, 4)); body[..., :3] = np.clip(rgb, 0, 255); body[..., 3] = inside * 255.0
+    body = Image.fromarray(body.astype(np.uint8)).resize((w, h), Image.LANCZOS)
+    for f, ln in enumerate((1.0, 0.82, 0.92)):
+        G = Image.new('RGBA', (w, h), (0, 0, 0, 0)); xb = hx - Lb; x0 = xb - Ls * ln
+        M = Image.new('L', (w, h), 0); ImageDraw.Draw(M).polygon([(x0, hy), (xb + R_, hy - R_ * 0.9), (xb + R_, hy + R_ * 0.9)], fill=255)
+        ramp = np.clip((np.arange(w) - x0) / max(1.0, xb - x0), 0, 1)[None, :] ** 1.5
+        A = np.asarray(M.filter(ImageFilter.GaussianBlur(R_ * 0.7))).astype(float) * 0.6 * ramp
+        S_ = Image.new('RGBA', (w, h), col + (0,)); S_.putalpha(Image.fromarray(A.clip(0, 255).astype(np.uint8))); G.alpha_composite(S_)
+        G.alpha_composite(body); strip.paste(G, (f * w, 0))
+    strip.save(o / f'{name}-bullet.png', optimize=True)
+    S = max(12, round(hpx * float(bo.get('impact', 0.3)))); im = Image.new('RGBA', (S * 5, S), (0, 0, 0, 0)); c = S / 2
+    fl = Image.open(HERE.parent / 'effects' / 'smooth' / 'flare.png').convert('RGBA'); fl = fl.crop((0, 0, fl.height, fl.height))
+    star = Image.new('RGBA', fl.size, tuple(min(255, round(v * 0.6 + 255 * 0.4)) for v in col) + (0,)); star.putalpha(fl.getchannel('A')); import random; rnd = random.Random(5)
+    rays = [(rnd.uniform(0, 2 * math.pi), rnd.uniform(0.6, 1.0)) for _ in range(7)]
+    for k in range(5):
+        t_ = k / 4; F = Image.new('RGBA', (S, S), (0, 0, 0, 0)); g = ImageDraw.Draw(F); fade = (1 - t_) ** 1.2
+        rr = S * (0.12 + 0.3 * t_); g.ellipse((c - rr, c - rr, c + rr, c + rr), outline=col + (round(220 * fade),), width=max(1, round(T * (1.2 - 0.8 * t_))))
+        for an, sp_ in rays:
+            r0, r1 = S * 0.42 * sp_ * (0.15 + 0.85 * t_), S * 0.42 * sp_ * min(1.0, 0.35 + t_)
+            g.line([(c + math.cos(an) * r0, c + math.sin(an) * r0), (c + math.cos(an) * r1, c + math.sin(an) * r1)], fill=col + (round(255 * fade),), width=max(1, round(T * 0.7)))
+        F = F.filter(ImageFilter.GaussianBlur(max(0.6, T * 0.4)))
+        z = max(4, round(S * (0.7 - 0.35 * t_))); st_ = star.resize((z, z), Image.LANCZOS); st_.putalpha(st_.getchannel('A').point(lambda v: round(v * fade)))
+        F.alpha_composite(st_, (round(c - z / 2), round(c - z / 2))); im.paste(F, (k * S, 0))
+    im.save(o / f'{name}-impact.png', optimize=True)
+    # the shot's frames: those its flash is in - the effect's brightest cells, each the first of a run
+    src = o / f'{name}-trail-cut.png' if (o / f'{name}-trail-cut.png').exists() else o / tr['file']; fw, fh = (tr.get('base') or tr)['frame']; pf = int(tr.get('per_frame', 1))
+    ts = np.asarray(Image.open(src).convert('RGBA'))[..., 3]; n = int(m[name]['n'])
+    lit = [int((ts[:, i * pf * fw:(i * pf + 1) * fw] > 200).sum()) for i in range(n)]; top = max(lit) if lit else 0
+    fire = [i for i in range(n) if top and lit[i] >= top * 0.3 and (i == 0 or lit[i - 1] < top * 0.3)] or [0]
+    m[name]['bullet'] = {'file': f'{name}-bullet.png', 'frame': [w, h], 'frames': 3, 'fps': 24, 'head': [round(hx, 1), round(hy, 1)], 'dir': [1, 0],
+                         'speed': round(hpx * float(bo.get('speed', 4.0))), 'fire': [{'frame': i, 'at': None} for i in fire],
+                         'impact': {'file': f'{name}-impact.png', 'frame': [S, S], 'frames': 5, 'fps': 24, 'center': [c, c]}}
+    cj.write_text(json.dumps(m, indent=1)); return True
+
+
+def bolt_cells(st, tips, tw, th, U0, V0, hpx, bo, tr, paths=None, body=None, seed=11, sub=0.0, fps=12.0):
+    """A LIGHTNING BOLT drawn in the game's px along the blade tip's path ("bolt" in the trail's style: effects.json "lightning") - over each
+    effect cell, the tip's last `span` frames joined by a smooth curve, made jagged, two strands and a few branches, a glow round a white core,
+    thin and faint at its tail. Drawn here, not in 3D: a band picture laid along a sprite-sized arc squeezed its bolt into a golden smear
+    (the user: "the water is a pity in this move - lightning instead?"). And (the user, asking for more): a FLASH at the tip in the frame the
+    blade moves fastest ("flash", 0.45 of the height) with a streak of light along the cut; the bolt FLICKERING out over the frames after a
+    swing ends. Then (the user: "smooth the lightning too, and showier"): its jags eased, three thin strands round it, a soft crescent of its
+    colour inside the arc ("band"), a wide glow, sparkles along it ("sparkles"); faint at the tail by its place ALONG the arc (by the chord, a
+    nearly round crescent faded wrong)."""
+    import random
+    from PIL import ImageDraw
+    rnd = random.Random(seed); span = int(bo.get('span', 3)); col = tuple(int((bo.get('color') or '#ffaa14').lstrip('#')[k:k + 2], 16) for k in (0, 2, 4))
+    w = max(1.4, hpx * float(bo.get('width', 0.012)))
+    def jag(pts, rough):
+        out = [pts[0]]
+        for a, b in zip(pts, pts[1:]):
+            L = math.hypot(b[0] - a[0], b[1] - a[1]); nx, ny = (-(b[1] - a[1]) / L, (b[0] - a[0]) / L) if L else (0, 0); k = max(1, int(L / (hpx * 0.035)))
+            for q in range(1, k + 1):
+                f = q / k; o = 0 if q == k else rnd.uniform(-1, 1) * hpx * rough
+                out.append((a[0] + (b[0] - a[0]) * f + nx * o, a[1] + (b[1] - a[1]) * f + ny * o))
+        return out
+    def curve(P, per=6):
+        if len(P) < 3: return P
+        Q = [P[0]] + P + [P[-1]]; out = []
+        for k in range(1, len(Q) - 2):
+            p0, p1, p2, p3 = Q[k - 1], Q[k], Q[k + 1], Q[k + 2]
+            for q in range(per):
+                u = q / per; u2, u3 = u * u, u * u * u
+                out.append(tuple(0.5 * (2 * p1[c] + (-p0[c] + p2[c]) * u + (2 * p0[c] - 5 * p1[c] + 4 * p2[c] - p3[c]) * u2 + (-p0[c] + 3 * p1[c] - 3 * p2[c] + p3[c]) * u3) for c in (0, 1)))
+        return out + [P[-1]]
+    def arc(P, per=10):
+        """the tip's points on ONE circle (a swing turns round the shoulder): fitted, and the arc between the first and last walked through the
+        middle ones' side - round, where a curve through a few frames' points kinked at each (the user: "the trail goes zigzag - rounder?")"""
+        if len(P) < 3: return None
+        A = np.array([[x, y, 1.0] for x, y in P]); bb = np.array([-(x * x + y * y) for x, y in P])
+        try: D_, E_, F_ = np.linalg.lstsq(A, bb, rcond=None)[0]
+        except Exception: return None
+        cx, cy = -D_ / 2, -E_ / 2; r2 = cx * cx + cy * cy - F_
+        if r2 <= 0: return None
+        r = math.sqrt(r2); res = max(abs(math.hypot(x - cx, y - cy) - r) for x, y in P)
+        if r > hpx * 3 or res > r * 0.25: return None                 # (nearly straight, or not one turn: the curve instead)
+        ang = [math.atan2(y - cy, x - cx) for x, y in P]; un = [ang[0]]
+        for q in ang[1:]: un.append(un[-1] + (q - un[-1] + math.pi) % (2 * math.pi) - math.pi)
+        a0, a1 = un[0], un[-1]; k = max(per, int(abs(a1 - a0) * r / (hpx * 0.02)))
+        return [(cx + r * math.cos(a0 + (a1 - a0) * q / k), cy + r * math.sin(a0 + (a1 - a0) * q / k)) for q in range(k + 1)], (cx, cy)
+    fl = Image.open(HERE.parent / 'effects' / 'smooth' / 'flare.png').convert('RGBA'); fl = fl.crop((0, 0, fl.height, fl.height))
+    star = Image.new('RGBA', fl.size, (255, 246, 200, 0)); star.putalpha(fl.getchannel('A'))
+    sp = [math.hypot(tips[i][0] - tips[i - 1][0], tips[i][1] - tips[i - 1][1]) if i and tips[i] and tips[i - 1] else 0.0 for i in range(len(tips))]
+    LY = {}          # the effect drawn here, by kind (each its own strip, the cells as st's): "bolt", "flash", "ring", "sparks" - turned off apart in bodyedit.py
+    def put(i, G, ly='bolt'):
+        S_ = LY.setdefault(ly, Image.new('RGBA', st.size, (0, 0, 0, 0))); cell = S_.crop((i * tw, 0, (i + 1) * tw, th)); cell.alpha_composite(G); S_.paste(cell, (i * tw, 0))
+    def faded(G, k): G = G.copy(); G.putalpha(G.getchannel('A').point(lambda v: round(v * k))); return G
+    last = None; flat = {}; hits = set(); drawn = set()
+    sk = Image.open(HERE.parent / 'effects' / 'smooth' / 'streak.png').convert('RGBA'); streak = Image.new('RGBA', sk.size, (255, 244, 190, 0)); streak.putalpha(sk.getchannel('A'))
+    def hit(i, k, burst=True):
+        hits.add(i) if burst else None
+        x_, y_ = tips[i][0] - U0, tips[i][1] - V0; z = max(4, round(hpx * float(bo.get('flash', 0.45)) * (1.25 if burst else 0.8) * (1 + 0.12 * sub)))
+        F = Image.new('RGBA', (tw, th), (0, 0, 0, 0)); st_ = bo.get('star', True)
+        if st_:                                                        # ("star": false - no star and streak at the tip, the burst alone)
+            S_ = faded(star.resize((z, z), Image.LANCZOS), k); F.alpha_composite(S_, (round(x_ - z / 2), round(y_ - z / 2)))
+            S2 = faded(S_.rotate(45 + 20 * sub), 0.5).resize((round(z * 0.7),) * 2); F.alpha_composite(S2, (round(x_ - z * 0.35), round(y_ - z * 0.35)))
+        a_ = tips[i - 1] if i and tips[i - 1] else None
+        if a_ and st_:                                                         # a long streak of light through it, along the cut
+            Lz = round(hpx * (1.1 if burst else 0.7)); sw = faded(streak.resize((Lz, max(2, round(Lz * sk.height / sk.width)))), k)
+            sw = sw.rotate(-math.degrees(math.atan2(tips[i][1] - a_[1], tips[i][0] - a_[0])), expand=True, resample=Image.BICUBIC); F.alpha_composite(sw, (round(x_ - sw.width / 2), round(y_ - sw.height / 2)))
+        if burst and bo.get('burst', True):                            # short bolts flung out all round the tip
+            B = Image.new('RGBA', (tw, th), (0, 0, 0, 0)); g = ImageDraw.Draw(B); rays = []
+            for q in range(7):
+                an = 2 * math.pi * q / 7 + rnd.uniform(-0.3, 0.3); L = hpx * rnd.uniform(0.12, 0.26) * (1 + 0.25 * sub)
+                rays.append(soft_(jag([(x_, y_), (x_ + math.cos(an) * L, y_ + math.sin(an) * L)], 0.025)))
+            for r_ in rays: g.line(r_, fill=col + (255,), width=max(1, round(w * 2)), joint='curve')
+            B = B.filter(ImageFilter.GaussianBlur(w * 1.3)); g = ImageDraw.Draw(B)
+            for r_ in rays: g.line(r_, fill=(255, 250, 220, 255), width=max(1, round(w * 0.6)), joint='curve')
+            F.alpha_composite(B)
+        return F
+    def soft_(pts): return [pts[0]] + [((pts[q - 1][0] + 2 * pts[q][0] + pts[q + 1][0]) / 4, (pts[q - 1][1] + 2 * pts[q][1] + pts[q + 1][1]) / 4) for q in range(1, len(pts) - 1)] + [pts[-1]]
+    plen = lambda pp: sum(math.hypot(b[0] - a[0], b[1] - a[1]) for a, b in zip(pp, pp[1:])) if pp else 0.0
+    # (how fast the tip goes in the newest frame of each window - its last third: a cut's own frames are fast, the rise and the return after it slow)
+    Lw = [plen(paths[i][-(len(paths[i]) // 3 + 1):]) if paths and i < len(paths) and paths[i] else 0.0 for i in range(len(tips))]; Lmax = max(Lw) if Lw else 0.0
+    def stroke(pp):
+        """the newest stroke only: going back from now, the path cut where it turned sharply round (a cut's wind-up or the turn before it drawn
+        on was a hook at the bolt's tail)"""
+        if len(pp) < 6: return pp
+        dirs = [(pp[q + 2][0] - pp[q][0], pp[q + 2][1] - pp[q][1]) for q in range(len(pp) - 2)]
+        for q in range(len(dirs) - 1, 2, -1):
+            a_, b_ = dirs[q], dirs[q - 3]; la, lb = math.hypot(*a_), math.hypot(*b_)
+            if la > 1e-6 and lb > 1e-6 and (a_[0] * b_[0] + a_[1] * b_[1]) / (la * lb) < -0.1:
+                rest = pp[q - 1:]
+                return rest if plen(rest) >= plen(pp) * 0.3 else pp
+        return pp
+    for i in range(len(tips)):
+        dense = paths[i] if bo.get('real_path', True) and paths and i < len(paths) and paths[i] else None
+        if dense:                                                      # (the real path only for a SIDEWAYS cut - wide and flat; a cut up or down
+            sd = stroke(dense); xs0, ys0 = [x for x, _ in sd], [y for _, y in sd]   #  keeps the circle fitted to its tips: its big round crescent,
+            if not (max(xs0) - min(xs0) > hpx * 0.35 and max(ys0) - min(ys0) < (max(xs0) - min(xs0)) * 0.6): dense = None   #  the user: "why was it taken out?")
+        if dense and Lw[i] < Lmax * float(bo.get('fast', 0.45)):       # (the slow return after a cut: not drawn, the bolt flickers out instead -
+            dense = None; P = []                                       #  drawn along it, it traced the blade's loop back to the stance)
+            if last is not None and 1 <= i - last[0] <= 3: put(i, faded(last[1], (0.7, 0.2, 0.45)[i - last[0] - 1]))
+            continue
+        P = [(p[0] - U0, p[1] - V0) for p in stroke(dense)] if dense else [(p[0] - U0, p[1] - V0) for p in tips[max(0, i - span):i + 1] if p]
+        if len(P) < 2 or sum(math.hypot(b[0] - a[0], b[1] - a[1]) for a, b in zip(P, P[1:])) < hpx * 0.15:
+            if last is not None and 1 <= i - last[0] <= 3: put(i, faded(last[1], (0.7, 0.2, 0.45)[i - last[0] - 1]))      # flickering out
+            continue
+        ac = None if dense else arc(P)
+        if dense:                                                      # (the 3D's own path, densely: smoothed a little, as it is - a sweep's flat ellipse kept)
+            C = list(P)
+            for _ in range(3): C = [C[0]] + [((C[q - 1][0] + 2 * C[q][0] + C[q + 1][0]) / 4, (C[q - 1][1] + 2 * C[q][1] + C[q + 1][1]) / 4) for q in range(1, len(C) - 1)] + [C[-1]]
+            ctr = (sum(x for x, _ in C) / len(C), sum(y for _, y in C) / len(C))
+        elif ac: C, ctr = ac
+        else:                                                          # (not one circle: the points' corners cut round, Chaikin's way, four times)
+            C = list(P)
+            for _ in range(4): C = [C[0]] + [q for a_, b_ in zip(C, C[1:]) for q in ((a_[0] * 0.75 + b_[0] * 0.25, a_[1] * 0.75 + b_[1] * 0.25), (a_[0] * 0.25 + b_[0] * 0.75, a_[1] * 0.25 + b_[1] * 0.75))] + [C[-1]]
+            ctr = (sum(x for x, _ in C) / len(C), sum(y for _, y in C) / len(C))
+        def soft(pts):                                                 # (the jags' corners eased: a crackle, not a saw - the user: "smooth the lightning too")
+            return [pts[0]] + [((pts[q - 1][0] + 2 * pts[q][0] + pts[q + 1][0]) / 4, (pts[q - 1][1] + 2 * pts[q][1] + pts[q + 1][1]) / 4) for q in range(1, len(pts) - 1)] + [pts[-1]]
+        jg = float(bo.get('jag', 0.008)); main = soft(jag(C, jg)); strands = [soft(jag(C, jg * 3)) for _ in range(int(bo.get('strands', 3)))]
+        forks = []
+        for _ in range(int(bo.get('forks', 2))):
+            a = rnd.choice(main[len(main) // 3:]); ang = rnd.uniform(0, 2 * math.pi); L = hpx * rnd.uniform(0.08, 0.16)
+            forks.append(soft(jag([a, (a[0] + math.cos(ang) * L, a[1] + math.sin(ang) * L)], 0.03)))
+        nC = len(C); fq = [q / (nC - 1) for q in range(nC)]
+        # the CRESCENT: a soft band of the glow's colour inside the arc, widening toward the blade ("band" 0.14 of the height; 0 none) - the cut's body
+        xs_, ys_ = [x for x, _ in C], [y for _, y in C]; is_flat = max(xs_) - min(xs_) > hpx * 0.35 and max(ys_) - min(ys_) < (max(xs_) - min(xs_)) * 0.6
+        # (a sideways cut's crescent lay across the body as a yellow haze - its ring, below, gives it its shape instead)
+        band = 0.0 if is_flat and bo.get('ring', True) else float(bo.get('band', 0.14)); G = Image.new('RGBA', (tw, th), (0, 0, 0, 0))
+        if band > 0:
+            B = Image.new('RGBA', (tw, th), (0, 0, 0, 0)); gb = ImageDraw.Draw(B)
+            def inner(q):
+                x, y = C[q]; vx, vy = ctr[0] - x, ctr[1] - y; L = math.hypot(vx, vy) or 1; d_ = hpx * band * fq[q] ** 0.8; return (x + vx / L * d_, y + vy / L * d_)
+            for q in range(1, nC): gb.polygon([C[q - 1], C[q], inner(q), inner(q - 1)], fill=col + (round(150 * fq[q] ** 1.3),))
+            G.alpha_composite(B.filter(ImageFilter.GaussianBlur(w * 1.0)))
+        # the glow, wide and soft along the arc, then the strands, the forks, and the main bolt's white core
+        H_ = Image.new('RGBA', (tw, th), (0, 0, 0, 0)); g = ImageDraw.Draw(H_)
+        g.line(C, fill=col + (200,), width=max(1, round(w * 6)), joint='curve')
+        for pts, k in [(main, 1.0)] + [(s_, 0.45) for s_ in strands] + [(f, 0.45) for f in forks]: g.line(pts, fill=col + (255,), width=max(1, round(w * 3 * k)), joint='curve')
+        G.alpha_composite(H_.filter(ImageFilter.GaussianBlur(w * 2.2)))
+        Cc = Image.new('RGBA', (tw, th), (0, 0, 0, 0)); c = ImageDraw.Draw(Cc)
+        for pts, k in [(s_, 0.4) for s_ in strands] + [(f, 0.45) for f in forks] + [(main, 1.0)]:
+            c.line(pts, fill=(255, 238, 150, 255), width=max(1, round(w * k)), joint='curve')
+        c.line(main, fill=(255, 255, 250, 255), width=max(1, round(w * 0.5)))
+        G.alpha_composite(Cc)
+        # sparkles along the newer half of the arc
+        for _ in range(int(bo.get('sparkles', 5))):
+            q = rnd.randrange(nC // 2, nC); z = max(3, round(hpx * rnd.uniform(0.05, 0.1))); S_ = faded(star.resize((z, z), Image.LANCZOS), rnd.uniform(0.6, 1))
+            G.alpha_composite(S_, (round(C[q][0] - z / 2 + rnd.uniform(-1, 1) * hpx * 0.04), round(C[q][1] - z / 2 + rnd.uniform(-1, 1) * hpx * 0.04)))
+        # faint at the tail: each part of it as bright as its place along the arc (a wide soft mask drawn along it)
+        M = Image.new('L', (tw, th), 0); gm = ImageDraw.Draw(M)
+        for q in range(1, nC): gm.line([C[q - 1], C[q]], fill=round(50 + 205 * fq[q]), width=max(2, round(hpx * 0.45)))
+        M = np.asarray(M.filter(ImageFilter.GaussianBlur(w * 3))).astype(float); M = np.clip(M / max(1.0, np.percentile(M[M > 0], 99) if (M > 0).any() else 255), 0, 1)   # (its newest part at full)
+        G.putalpha(Image.fromarray((np.asarray(G.getchannel('A')).astype(float) * M).astype(np.uint8)))
+        put(i, G); last = (i, G); drawn.add(i)
+        if is_flat: flat[i] = C                                        # (a sideways cut, round the body)
+
+    # THE HIT: the frame after the tip's fastest (where the blade has gone through and a game holds it - the user: "a heavier feel"; then
+    # "polish the effects") - a flash and a burst of short bolts out from the tip, and the frame after it a smaller glint
+    for i in range(len(tips)):
+        k_ = i - 1
+        if bo.get('flash', 0.45) and tips[i] and k_ >= 1 and tips[k_] and k_ in drawn and sp[k_] > hpx * 0.25 and sp[k_] >= sp[k_ - 1] and sp[k_] >= sp[i]: put(i, hit(i, 1.0), 'flash')      # (k_ drawn: a cut, not the fast return after it)
+        elif bo.get('flash', 0.45) and tips[i] and i >= 2 and (i - 1) in hits: put(i, hit(i, 0.45, burst=False), 'flash')
+    # THE RING: a sideways cut wraps the body in a ring of lightning at the blade's height (the user: "a horizontal cut - an effect round the
+    # character, as the ring of fire round her before") - from the cut's first frame for four, spreading a little and fading; its far half
+    # (the upper, seen from a little above) hidden where the drawn body is, the near half over it ("ring": false - none)
+    if bo.get('ring', True) and flat and body:
+        runs = [i for i in sorted(flat) if i - 1 not in flat]
+        for r0 in runs:
+            C = flat[r0]; b_ = body[min(r0, len(body) - 1)]; cols = np.nonzero((b_ > 40).any(0))[0]
+            if not len(cols): continue
+            wts = (b_ > 40).sum(0).astype(float); cx = float((np.arange(len(wts)) * wts).sum() / wts.sum()) - U0
+            cy = sum(y for _, y in C) / len(C); rx = max(hpx * 0.35, max(abs(x - cx) for x, _ in C) * 1.05); ry = rx * float(bo.get('ring_flat', 0.25))
+            for k_, (al, gr) in enumerate([(1.0, 1.0), (0.85, 1.08), (0.55, 1.15), (0.25, 1.2)]):
+                i = r0 + k_
+                if i >= len(tips): break
+                E = [(cx + rx * gr * math.cos(2 * math.pi * q / 96), cy + ry * gr * math.sin(2 * math.pi * q / 96)) for q in range(97)]
+                main = soft(jag(E, float(bo.get('jag', 0.008)))); s2 = soft(jag(E, float(bo.get('jag', 0.008)) * 3))
+                Rg = Image.new('RGBA', (tw, th), (0, 0, 0, 0)); g = ImageDraw.Draw(Rg)
+                g.line(E, fill=col + (190,), width=max(1, round(w * 5)), joint='curve'); g.line(main, fill=col + (255,), width=max(1, round(w * 3)), joint='curve')
+                Rg = Rg.filter(ImageFilter.GaussianBlur(w * 2)); c = ImageDraw.Draw(Rg)
+                c.line(s2, fill=(255, 238, 150, 255), width=max(1, round(w * 0.4)), joint='curve'); c.line(main, fill=(255, 244, 170, 255), width=max(1, round(w)), joint='curve')
+                c.line(main, fill=(255, 255, 250, 255), width=max(1, round(w * 0.5)))
+                A = np.asarray(Rg.getchannel('A')).astype(float) * al
+                # the far half behind the body: where it is above the ring's middle and the drawn body is there
+                bb = body[min(i, len(body) - 1)]; hb, wb = bb.shape; yy, xx = np.mgrid[0:th, 0:tw]; fx_, fy_ = xx + U0, yy + V0
+                inside = (fx_ >= 0) & (fx_ < wb) & (fy_ >= 0) & (fy_ < hb)
+                behind = np.zeros_like(inside); behind[inside] = bb[fy_[inside], fx_[inside]] > 60
+                A[(yy < cy) & behind] = 0
+                Rg.putalpha(Image.fromarray(A.clip(0, 255).astype(np.uint8))); put(i, Rg, 'ring')
+
+    # FALLING SPARKS: from each hit, a dozen sparks flung out along the cut and falling, each a short streak, gone in half a second - its weight
+    # after the blow ("sparks": 12; 0 none). The same sparks in every variant, a third of a frame further on in each
+    if int(bo.get('sparks', 12)) and hits:
+        for i0 in sorted(hits):
+            r2 = random.Random(1000 + i0); x0, y0 = tips[i0][0] - U0, tips[i0][1] - V0; a_ = tips[i0 - 1]
+            base = math.atan2(tips[i0][1] - a_[1], tips[i0][0] - a_[0]) if a_ else 0.0
+            P_ = [(base + r2.uniform(-1.3, 1.3), hpx * r2.uniform(0.9, 2.0), r2.uniform(0.3, 0.55)) for _ in range(int(bo.get('sparks', 12)))]
+            for i in range(i0, len(tips)):
+                tt = (i - i0 + sub) / fps
+                if tt > 0.6: break
+                Sx = Image.new('RGBA', (tw, th), (0, 0, 0, 0)); g = ImageDraw.Draw(Sx); any_ = False
+                for an, spd, life in P_:
+                    if tt > life: continue
+                    pos = lambda u: (x0 + math.cos(an) * spd * u, y0 + math.sin(an) * spd * u + 0.5 * hpx * 3.0 * u * u)
+                    p1, p0 = pos(tt), pos(max(0.0, tt - 0.035)); al = round(255 * (1 - tt / life))
+                    g.line([p0, p1], fill=col + (al,), width=max(1, round(w * 1.4))); any_ = True
+                if not any_: continue
+                Sg = Sx.filter(ImageFilter.GaussianBlur(w * 0.8)); g = ImageDraw.Draw(Sg)
+                for an, spd, life in P_:
+                    if tt > life: continue
+                    pos = lambda u: (x0 + math.cos(an) * spd * u, y0 + math.sin(an) * spd * u + 0.5 * hpx * 3.0 * u * u)
+                    g.line([pos(max(0.0, tt - 0.035)), pos(tt)], fill=(255, 250, 225, round(255 * (1 - tt / life))), width=max(1, round(w * 0.5)))
+                put(i, Sg, 'sparks')
+
+    # THE AFTERIMAGE (the user: "lightning round her too, besides the blade's trace" - "an afterimage, and a strike to the ground"): in a cut's
+    # fast frames the body's last two poses left behind as a glowing silhouette of the bolt's colour, the nearer brighter - where the body is
+    # now, nothing (it is laid over the body). "after": its strength (0.5; 0 none)
+    ag = float(bo.get('after', 0.5))
+    if ag and body:
+        hb, wb = body[0].shape
+        def at_cell(a):                                                # (a body frame's alpha, 0-1, in an effect cell's px)
+            A = np.zeros((th, tw)); x0, y0 = -U0, -V0; xs, ys = max(0, x0), max(0, y0); xe, ye = min(tw, x0 + wb), min(th, y0 + hb)
+            if xe > xs and ye > ys: A[ys:ye, xs:xe] = a[ys - y0:ye - y0, xs - x0:xe - x0] / 255.0
+            return A
+        fast = sorted(drawn | {i for i in range(1, len(tips)) if (i - 1) in drawn and sp[i] > hpx * 0.25})
+        lite = (255, 246, 200)
+        for i in fast:
+            if i >= len(body): continue
+            now = at_cell(body[i]); keep = np.clip(1 - now * 3, 0, 1); G = Image.new('RGBA', (tw, th), (0, 0, 0, 0))
+            for back, k in ((2, 0.4), (1, 0.75)):                      # (the older first, the newer over it)
+                j = i - back
+                if j < 0: continue
+                A = at_cell(body[j])
+                if (A > 0.15).sum() < 20: continue
+                Ai = Image.fromarray((A * 255).astype(np.uint8)); bl = np.asarray(Ai.filter(ImageFilter.GaussianBlur(max(1.0, w * 1.2)))).astype(float) / 255
+                rim = np.clip((bl - A * 0.55) * 2.2, 0, 1) + np.clip(A - np.asarray(Ai.filter(ImageFilter.MinFilter(3))).astype(float) / 255, 0, 1)   # (its outline glowing, not a filled shadow)
+                gl = Image.new('RGBA', (tw, th), col + (0,)); gl.putalpha(Image.fromarray((np.asarray(Image.fromarray((np.clip(rim, 0, 1) * 255).astype(np.uint8)).filter(ImageFilter.GaussianBlur(max(1.0, w * 1.4)))).astype(float) * 1.3 * keep * ag * k).clip(0, 255).astype(np.uint8)))
+                ln = Image.new('RGBA', (tw, th), lite + (0,)); ln.putalpha(Image.fromarray((np.clip(rim, 0, 1) * keep * 255 * ag * k).clip(0, 255).astype(np.uint8)))
+                fi = Image.new('RGBA', (tw, th), lite + (0,)); fi.putalpha(Image.fromarray((A * keep * 70 * ag * k).astype(np.uint8)))
+                G.alpha_composite(fi); G.alpha_composite(gl); G.alpha_composite(ln)
+            put(i, G, 'after')
+
+    # THE BODY ALIGHT (the user: "the character lit up, bright, in the middle of it"): at each hit the drawn body itself washed with light -
+    # rising in the frame before, brightest at the hit, fading over two after - and a halo round it. Laid over the body (the effect is over
+    # it), as strong as the hit (its speed against the fastest's). "glow": its brightness at the strongest (0.6; 0 none)
+    gw = float(bo.get('glow', 0.6))
+    if gw and hits and body:
+        hb, wb = body[0].shape
+        def cell_a(a):
+            A = np.zeros((th, tw)); x0, y0 = -U0, -V0; xs, ys = max(0, x0), max(0, y0); xe, ye = min(tw, x0 + wb), min(th, y0 + hb)
+            if xe > xs and ye > ys: A[ys:ye, xs:xe] = a[ys - y0:ye - y0, xs - x0:xe - x0] / 255.0
+            return A
+        pk_ = {i0: sp[i0 - 1] for i0 in hits if i0 >= 1}; top_ = max(pk_.values()) if pk_ else 0
+        lv = {}
+        for i0, v in pk_.items():
+            for di, f in ((-1, 0.35), (0, 1.0), (1, 0.5), (2, 0.18)):
+                i = i0 + di
+                if 0 <= i < min(len(tips), len(body)): lv[i] = max(lv.get(i, 0), f * (0.5 + 0.5 * v / top_ if top_ else 1))
+        for i, f in sorted(lv.items()):
+            A = cell_a(body[i]); G = Image.new('RGBA', (tw, th), (0, 0, 0, 0))
+            Ai = Image.fromarray((A * 255).astype(np.uint8)); halo = np.asarray(Ai.filter(ImageFilter.GaussianBlur(hpx * 0.06))).astype(float) / 255
+            h_ = Image.new('RGBA', (tw, th), col + (0,)); h_.putalpha(Image.fromarray((np.clip(halo * 1.8, 0, 1) * (1 - A) * 230 * f).clip(0, 255).astype(np.uint8)))
+            wash = Image.new('RGBA', (tw, th), (255, 250, 225, 0)); wash.putalpha(Image.fromarray((A * 255 * gw * f).clip(0, 255).astype(np.uint8)))
+            G.alpha_composite(h_); G.alpha_composite(wash); put(i, G, 'glow')
+
+    # THE STRIKE: at a cut's strongest hits, a bolt from the blade's tip down into the ground, branching, and a splash of short bolts along
+    # the ground where it lands - held three frames, crackling anew in each, fading. "strike": how strong a hit (its speed against the
+    # fastest's) it takes (0.75; 0 none). The ground: the lowest the drawn body's feet ever reach
+    sg = float(bo.get('strike', 0.75))
+    if sg and hits and body:
+        rows = [np.nonzero((b > 40).any(1))[0] for b in body]; fy = max(r.max() for r in rows if len(r)) - V0
+        pk = {i0: sp[i0 - 1] for i0 in hits if i0 >= 1}; top = max(pk.values()) if pk else 0
+        def zap(pts, G, wd):
+            H_ = Image.new('RGBA', (tw, th), (0, 0, 0, 0)); g = ImageDraw.Draw(H_)
+            for p_, k in pts: g.line(p_, fill=col + (230,), width=max(1, round(wd * 5 * k)), joint='curve')
+            G.alpha_composite(H_.filter(ImageFilter.GaussianBlur(wd * 2.4))); c = ImageDraw.Draw(G)
+            for p_, k in pts: c.line(p_, fill=(255, 238, 150, 255), width=max(1, round(wd * 1.5 * k)), joint='curve')
+            for p_, k in pts: c.line(p_, fill=(255, 255, 250, 255), width=max(1, round(wd * 0.6 * k)), joint='curve')
+        for i0 in sorted(pk):
+            if top <= 0 or pk[i0] < top * sg: continue
+            for k_, al in enumerate((1.0, 0.6, 0.3)):
+                i = i0 + k_
+                if i >= len(tips) or not tips[i]: break
+                x_, y_ = tips[i][0] - U0, tips[i][1] - V0; gx = x_ + rnd.uniform(-1, 1) * hpx * 0.06
+                G = Image.new('RGBA', (tw, th), (0, 0, 0, 0)); pts = []
+                if fy - y_ > hpx * 0.08:                               # (down from the tip, a jagged bolt with two or three branches)
+                    mid = [(x_ + (gx - x_) * q / 4 + rnd.uniform(-1, 1) * hpx * 0.05, y_ + (fy - y_) * q / 4) for q in range(5)]
+                    main = soft_(jag(mid, 0.03)); pts.append((main, 1.6)); pts.append((soft_(jag(mid, 0.05)), 0.6))
+                    for _ in range(rnd.randint(2, 3)):
+                        a = main[rnd.randrange(len(main) // 4, max(len(main) // 4 + 1, len(main) * 3 // 4))]; an = math.radians(90 + rnd.choice((-1, 1)) * rnd.uniform(25, 60)); L = hpx * rnd.uniform(0.1, 0.22)
+                        pts.append((soft_(jag([a, (a[0] + math.cos(an) * L, min(fy, a[1] + math.sin(an) * L))], 0.03)), 0.5))
+                for _ in range(5):                                     # the splash along the ground
+                    L = hpx * rnd.uniform(0.15, 0.4) * (1 + 0.3 * k_); sgn = rnd.choice((-1, 1))
+                    pts.append((soft_(jag([(gx, fy), (gx + sgn * L * 0.5, fy + rnd.uniform(-1, 1) * hpx * 0.03), (gx + sgn * L, fy + rnd.uniform(-1, 0.5) * hpx * 0.04)], 0.018)), 0.45))
+                zap(pts, G, w * (1.5 if k_ == 0 else 1.2))
+                z = round(hpx * 0.55 * (1 + 0.2 * k_)); S_ = faded(star.resize((z, max(3, z // 3)), Image.LANCZOS), 0.9)   # (a flat glow where it lands)
+                G.alpha_composite(S_, (round(gx - z / 2), round(fy - z / 6)))
+                put(i, faded(G, al), 'strike')
+
+    return LY
 
 # ---- any other animation: four moments said in words ------------------------------------------------------------------------------------
 def figures(im):
@@ -2131,8 +2541,8 @@ def game_json(s, d):
                 if sh: meta['shadows']['idle'][x] = sh[0]
     else:
         w, st = j.get('walk'), j.get('stand')
-        if not (w and w.get('anchor')): return
-        st = st if st and st.get('anchor') and (o / 'stand.png').exists() else None; fit = shadow_fit(d, 'east'); fitw = fit          # (west: the mirror of east, under the same light)
+        w = w if w and w.get('anchor') and (o / 'walk.png').exists() else None          # (none: a set of attacks alone - its actions go out all the same)
+        st = st if w and st and st.get('anchor') and (o / 'stand.png').exists() else None; fit = shadow_fit(d, 'east'); fitw = fit          # (west: the mirror of east, under the same light)
 
         def even(src, cell, anchor, n, both=None, idx=None):
             """a strip's cells padded to be even about their anchor (and as big as `both` asks) -> (east, west, cell, anchor, left padding)"""
@@ -2144,9 +2554,9 @@ def game_json(s, d):
                 c = im.crop((j * cell[0], 0, (j + 1) * cell[0], cell[1])); e.alpha_composite(c, (i * W + pl, pt))
                 wv.alpha_composite(c.transpose(Image.FLIP_LEFT_RIGHT), (i * W + W - pl - cell[0], pt))
             return e, wv, [W, H], [ax, ay], (pl, pt)
-        parts = [(w['anchor'], w['cell'])] + ([(st['anchor'], st['size'])] if st else [])
-        need = (max(max(a_[0], c_[0] - a_[0]) for a_, c_ in parts), max(a_[1] for a_, _ in parts), max(c_[1] - a_[1] for a_, c_ in parts))
-        for kind, src, cell, anc, n in [('walk', o / 'walk.png', w['cell'], w['anchor'], w['n'])] + ([('idle', o / 'stand.png', st['size'], st['anchor'], 1)] if st else []):
+        parts = ([(w['anchor'], w['cell'])] if w else []) + ([(st['anchor'], st['size'])] if st else [])
+        need = (max(max(a_[0], c_[0] - a_[0]) for a_, c_ in parts), max(a_[1] for a_, _ in parts), max(c_[1] - a_[1] for a_, c_ in parts)) if parts else None
+        for kind, src, cell, anc, n in ([('walk', o / 'walk.png', w['cell'], w['anchor'], w['n'])] if w else []) + ([('idle', o / 'stand.png', st['size'], st['anchor'], 1)] if st else []):
             e, wv, fr, an, _ = even(src, cell, anc, n, need); e.save(o / f'{kind}-east.png', optimize=True); wv.save(o / f'{kind}-west.png', optimize=True)
             meta[kind] = {'east': f'{kind}-east.png', 'west': f'{kind}-west.png'}; meta['frame'] = fr; meta['anchor'] = [0.5, round(an[1] / fr[1], 4)]
             for x, im, f_ in (('east', e, fit), ('west', wv, fitw)):
@@ -2169,12 +2579,31 @@ def game_json(s, d):
                 if sh: v['shadows'][x] = sh
             tr = a.get('trail')
             if tr and (o / tr['file']).exists():
-                im = Image.open(o / tr['file']).convert('RGBA'); tw, th = tr['frame']; m = Image.new('RGBA', im.size, (0, 0, 0, 0))
-                for i in range(tr['frames']): m.alpha_composite(im.crop((i * tw, 0, (i + 1) * tw, th)).transpose(Image.FLIP_LEFT_RIGHT), (i * tw, 0))
-                m.save(o / f'{name}-west-trail.png', optimize=True); ox, oy = tr['offset'][0] + pl, tr['offset'][1] + pt
-                v['trail'] = {'east': dict(tr, offset=[ox, oy]), 'west': dict(tr, file=f'{name}-west-trail.png', offset=[fr[0] - ox - tw, oy])}
+                # (the effect's cells laid in the frames' PLAY order, as the body's are - `per_frame` to each frame played, a frame held taking
+                #  its cells again: in the order as drawn, a held hit ran the effect on ahead of the body)
+                im = Image.open(o / tr['file']).convert('RGBA'); tw, th = tr['frame']; pf = int(tr.get('per_frame', 1))
+                cells = [q for f_ in pl_ for q in range(f_ * pf, (f_ + 1) * pf) if q < tr['frames']]
+                e_, m = Image.new('RGBA', (tw * len(cells), th), (0, 0, 0, 0)), Image.new('RGBA', (tw * len(cells), th), (0, 0, 0, 0))
+                for k_, q in enumerate(cells):
+                    c_ = im.crop((q * tw, 0, (q + 1) * tw, th)); e_.alpha_composite(c_, (k_ * tw, 0)); m.alpha_composite(c_.transpose(Image.FLIP_LEFT_RIGHT), (k_ * tw, 0))
+                e_.save(o / f'{name}-east-trail.png', optimize=True); m.save(o / f'{name}-west-trail.png', optimize=True); ox, oy = tr['offset'][0] + pl, tr['offset'][1] + pt
+                tr_ = {k: v_ for k, v_ in tr.items() if k not in ('tips', 'base')}; tr_.update(frames=len(cells))
+                v['trail'] = {'east': dict(tr_, file=f'{name}-east-trail.png', offset=[ox, oy]), 'west': dict(tr_, file=f'{name}-west-trail.png', offset=[fr[0] - ox - tw, oy])}
+            bu = a.get('bullet')
+            if bu and (o / bu['file']).exists() and all(f_.get('at') for f_ in bu['fire']):
+                # THE BULLET (a shot's - cut_bullet): its sprite facing east and its mirror, and the frames it leaves on - in the play order, the
+                # first of each run of a frame it fires on - from the muzzle, px from the frame's corner as the strips are laid out
+                bw, bh = bu['frame']; bim = Image.open(o / bu['file']).convert('RGBA'); bwv = Image.new('RGBA', bim.size, (0, 0, 0, 0))
+                for k_ in range(bu['frames']): bwv.alpha_composite(bim.crop((k_ * bw, 0, (k_ + 1) * bw, bh)).transpose(Image.FLIP_LEFT_RIGHT), (k_ * bw, 0))
+                bwv.save(o / f'{name}-west-bullet.png', optimize=True)
+                at_ = {f_['frame']: f_['at'] for f_ in bu['fire']}
+                fire = [(k_, at_[f_]) for k_, f_ in enumerate(pl_) if f_ in at_ and (k_ == 0 or pl_[k_ - 1] != f_)]
+                base = {k: bu[k] for k in ('frames', 'fps', 'speed', 'impact')} | {'frame': [bw, bh]}
+                v['bullet'] = {'east': dict(base, file=bu['file'], head=bu['head'], dir=[1, 0], fire=[{'frame': k_, 'at': [round(p[0] + pl, 1), round(p[1] + pt, 1)]} for k_, p in fire]),
+                               'west': dict(base, file=f'{name}-west-bullet.png', head=[round(bw - bu['head'][0], 1), bu['head'][1]], dir=[-1, 0],
+                                            fire=[{'frame': k_, 'at': [round(fr[0] - p[0] - pl, 1), round(p[1] + pt, 1)]} for k_, p in fire])}
             meta.setdefault('actions', {})[name] = v
-    if 'walk' not in meta: return
+    if 'walk' not in meta and not meta.get('actions'): return
     for f in (o / 'shadows').glob('*.png'):
         if f'shadows/{f.name}' not in shp: f.unlink()          # (the shadows of an earlier cut that this one has no frame for)
     (o / 'character.json').write_text(json.dumps(meta, indent=1))

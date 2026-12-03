@@ -41,7 +41,7 @@
       "source": {
         "source": "github",
         "repo": "0x0funky/agent-sprite-forge",
-        "sha": "25203d03900b46b444bdd72a75768c33d1895ad6"
+        "sha": "539cdd6646ffd77355a2a2c9ce2fe78326561489"
       },
       "description": "Sprites, maps, code art, video-to-sprite and media API skills (upstream 0x0funky/agent-sprite-forge, MIT)"
     },
@@ -161,7 +161,7 @@
       "source": {
         "source": "github",
         "repo": "Meowa-AI/meowa-skills",
-        "sha": "3f52d06d1cc9b28ada073441ffd1e192ee29f4f3"
+        "sha": "c0857d44c06cab49a5c1f4b879a93b66e9153b94"
       },
       "strict": false,
       "skills": [
@@ -180,7 +180,7 @@
       "name": "spritecast",
       "displayName": "SpriteCast",
       "source": "./plugins/spritecast",
-      "version": "0.1.0",
+      "version": "0.1.1",
       "description": "SpriteCast skill: game sprites at true size and camera angle from a 3D guide (Sunghwan0112/spritecast, MIT), copied into this repo and synced daily"
     }
   ]
