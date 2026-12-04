@@ -4,6 +4,8 @@
     python pixelart.py SPEC.json --yes                         makes it
         --px 96             the figure's height asked for (96; 64 for a character designed small - about three heads tall. The sprites come out
                             ~1.1x that. Under 64 - 32, 48 - it is drawn at 64 and made smaller from that set: out-pixel<px>/)
+        --body 58           size by the body instead: the feet to the neck bone 58 px, a hat or hair above as tall as it comes (sets --px).
+                            The same --body for every character of one game: one body size, whatever they wear on their heads
         --clips walk,run    which animations (default: walk)
         --dirs south-east   which facings (default: all eight)
         --again NAME        draw one sheet anew (a name from the plan, e.g. walk-south-east-0)
@@ -42,7 +44,7 @@ import numpy as np
 from PIL import Image
 from scipy import ndimage as ndi
 HERE = Path(__file__).resolve().parent; REPO = HERE
-ap = argparse.ArgumentParser(); ap.add_argument('spec', nargs='?'); ap.add_argument('--px', type=int, default=96); ap.add_argument('--clips', default='walk')
+ap = argparse.ArgumentParser(); ap.add_argument('spec', nargs='?'); ap.add_argument('--px', type=int, default=96); ap.add_argument('--body', type=int, default=None); ap.add_argument('--clips', default='walk')
 ap.add_argument('--dirs', default=''); ap.add_argument('--yes', action='store_true'); ap.add_argument('--again', default=''); ap.add_argument('--partial', action='store_true'); ap.add_argument('--no-face-detail', action='store_true'); ap.add_argument('--no-outline', action='store_true'); ap.add_argument('--redraw', action='store_true'); ap.add_argument('--cut', choices=['white', 'ai'], default=None); ap.add_argument('--colours', type=int, default=0); ap.add_argument('--palette', default=''); ap.add_argument('--held-as-drawn', action='store_true'); ap.add_argument('--keep-specks', action='store_true'); ap.add_argument('--manual', action='store_true'); A = ap.parse_args()
 if A.manual: import os as _os; _os.environ['SPRITECAST_DRAW'] = 'manual'; A.yes = True      # drawn by hand in the ChatGPT app: nothing to pay, so nothing to confirm
 if A.palette == 'list': sys.path.insert(0, str(Path(__file__).resolve().parent)); import pixelkit as P_; P_.show_palettes(); sys.exit()
@@ -56,6 +58,14 @@ sys.path.insert(0, str(HERE))
 import pixelkit as P, charpipe as CP, chardepth as DEPTH   # noqa: E402
 # NEVER LESS THAN 64 ASKED OF THE IMAGE MODEL (the user, after 32 px had been tried four ways: "everything under 64 is prompted at 64 -
 # it does not go lower"): a smaller size is drawn at 64 and made smaller from that set by pixelsmall.py, when the build is done.
+# --body N: the figure sized by its NECK, not its top - from the feet to the neck bone N px, the rest (a head, a hat, spiky hair) as tall as it
+# comes. The same N for every character of a game gives them one body size whatever they wear on their heads (0.37.1 - four chibis at
+# --px 96 came out a fifth apart: the witch hat made the mage small, the hatless merchant big). It sets --px from the rig
+if A.body:
+    import charlib as _CL, charpipe as _CP
+    _s, _d = _CP.load(A.spec); _r = _d / 'rig/rig.glb'; _f = _CL.neck_fraction(_r) if _r.exists() else None
+    if not _f: sys.exit(f'--body: no neck bone in {_r} - give --px instead')
+    A.px = round(A.body / _f); print(f'--body {A.body}: the neck {_f:.2f} of the way up its height (hat and hair included) - drawn at --px {A.px}')
 SMALL = A.px if A.px < 64 else None
 if SMALL: print(f'--px {SMALL}: drawn at 64 (the image model is never asked for less - under 64 it does not keep to the squares), then made {SMALL} px from that set'); A.px = 64
 s, d = CP.load(A.spec); W = d / 'pixel'; W.mkdir(exist_ok=True); H = A.px; PRICE = 0.075
@@ -352,7 +362,10 @@ def size_on_render(m, rm):
     """how many times the render's size a figure was drawn: the render's mask made bigger and smaller until the figure lies on it best.
     (By the height of its box a crouch GPT drew less deep, or a stick held at another angle, passed for another size.)"""
     best = (-1, 1.0)
-    for r in np.arange(0.86, 1.62, 0.02):
+    # (from 0.5: asked big - --px 113-124 - the image model draws its squares bigger than the guide's and the figure comes back about 0.75
+    # of the render; from 0.86 every sheet measured 0.86, the floor, and none was corrected: the mage's third sheet, its squares 8 % smaller,
+    # 9 % bigger than the rest - the user: "the size goes up and down a little")
+    for r in np.arange(0.5, 1.62, 0.02):
         R = np.asarray(Image.fromarray(rm).resize((max(2, round(rm.shape[1] * r)), max(2, round(rm.shape[0] * r))), Image.NEAREST)); sc = lay(m, R)[0]
         if sc > best[0]: best = (sc, float(r))
     return best[1]
@@ -717,19 +730,34 @@ def main():
     SHOWN_ = 1 - (1 - STEPS_) ** float(s.get('shadow_strength', 1.5))          # (the steps as written - as if laid 1.5 times, pixel art's default, like a pixel prop's: 71 % at its deepest; or the spec's "shadow_strength")
     for (c, dr), (fr, _) in strips.items():
         ms_ = []
+        # AT THE SIZE THE SPRITES REALLY CAME OUT (0.37.1, the user: "they float above their shadows"): the image model draws its squares
+        # at a size of its own - asked for 6-px squares at --px 124 it drew 8.6 - so a big ask comes back smaller than the render at hh, and
+        # a shadow at hh was a third too big, the feet standing above its middle. The sprites' own height against the renders' gives the
+        # size; the shadow is shrunk about the feet, which the sprites are laid on
+        hs_ = [bbox(np.asarray(f_)[..., 3] > 0) for f_ in fr]; hr_ = [bbox(ren(c, dr, i, hh)[1]) for i in range(len(fr))]
+        k2_ = float(np.median([(a_[1] - a_[0]) / max(1, b_[1] - b_[0]) for a_, b_ in zip(hs_, hr_)]))
+        k2_ = 1.0 if abs(k2_ - 1) < 0.03 else k2_; hhs_ = max(8, round(hh * k2_))
+        # its feet onto the SPRITES' feet (a strip's canvas is the render's place + 2 * CH_): each frame's lowest row, its middle - the
+        # render's feet shrunk by k2 moved there, the median over the frames
+        def feet_(m_): y_ = bbox(m_)[1]; return float(np.nonzero(m_[y_ - 1])[0].mean()), float(y_)
+        sh_ = []
+        for i, f_ in enumerate(fr):
+            (ax_, ay_), (bx_, by_) = feet_(np.asarray(f_)[..., 3] > 0), feet_(ren(c, dr, i, hh)[1])
+            sh_.append((ax_ - 2 * CH_ - k2_ * bx_, ay_ - 2 * CH_ - k2_ * by_))
+        dx_, dy_ = (round(float(np.median([v[0] for v in sh_]))), round(float(np.median([v[1] for v in sh_])))) if k2_ != 1.0 else (0, 0)
         for i in range(len(fr)):
             sp_ = d / f'render/{c}-{dr}-{i}-s.png'
             if not sp_.exists(): break
             al_ = np.asarray(Image.open(sp_).convert('RGBA'))[..., 3]
             if CL_.is_graded(al_):          # (-> each pixel's step, 0-5)
                 graded = True; g_ = np.zeros(al_.shape + (4,), np.uint8); g_[..., 3] = np.round(np.clip(CL_.shadow_share(al_), 0, 1) * 255)
-                ms_.append(np.abs(P.down(Image.fromarray(g_), hh)[1][..., None] * CL_.SHADOW_DARK - STEPS_).argmin(-1))
-            else: ms_.append((P.down(Image.open(sp_).convert('RGBA'), hh)[1] >= 0.5) * 3)          # (the old hard shape: one step, 31 % ~ the old 30)
+                ms_.append(np.abs(P.down(Image.fromarray(g_), hhs_)[1][..., None] * CL_.SHADOW_DARK - STEPS_).argmin(-1))
+            else: ms_.append((P.down(Image.open(sp_).convert('RGBA'), hhs_)[1] >= 0.5) * 3)          # (the old hard shape: one step, 31 % ~ the old 30)
         if len(ms_) != len(fr) or not any(m_.any() for m_ in ms_): continue
         sy0, sy1, sx0, sx1 = bbox(np.any(np.array(ms_) > 0, 0)); st_ = Image.new('RGBA', ((sx1 - sx0) * len(ms_), sy1 - sy0))
         for n_, m_ in enumerate(ms_):
             c_ = m_[sy0:sy1, sx0:sx1]; a_ = np.zeros(c_.shape + (4,), np.uint8); a_[c_ > 0, :3] = SHADE[:3]; a_[..., 3] = np.round(SHOWN_[c_] * 255) if graded else (c_ > 0) * 77; st_.paste(Image.fromarray(a_), (n_ * (sx1 - sx0), 0))
-        st_.save(out / 'shadows' / f'{c}-{dr}.png'); shadows[f'{c}-{dr}'] = {'file': f'shadows/{c}-{dr}.png', 'frame': [int(sx1 - sx0), int(sy1 - sy0)], 'offset': [int(sx0 + 2 * CH_ - box[0]), int(sy0 + 2 * CH_ - box[1])]}
+        st_.save(out / 'shadows' / f'{c}-{dr}.png'); shadows[f'{c}-{dr}'] = {'file': f'shadows/{c}-{dr}.png', 'frame': [int(sx1 - sx0), int(sy1 - sy0)], 'offset': [int(sx0 + dx_ + 2 * CH_ - box[0]), int(sy0 + dy_ + 2 * CH_ - box[1])]}
     # A SWING'S EFFECT ("trail" in the action; render/<clip>-<facing>-<i>-t.png): the same sprite of its own as in the painted set, as
     # pixel art - hard edges, a few colours - laid OVER the figure at the same frame number ("trails" in pixel.json: file, frame, offset)
     trails = {}

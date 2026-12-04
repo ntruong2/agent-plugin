@@ -1,9 +1,9 @@
 """creature: a monster, an animal or a person drawn straight in 2D - no 3D model of it is made. One design in the look of a picture of yours;
-its walk drawn on the poses of a plain MANNEQUIN (a dog given the design's own proportions; a bald man, woman or child - chosen from "what"
+its walk drawn on the poses of a plain MANNEQUIN (a dog given the design's own proportions; a bald man, woman or child, or one of their builds - chosen from "what"
 when the spec leaves "mannequin" out); any other animation as a sheet of four moments said in words. A side-scrolling game's frames face
 right - a game flips them; "view": "above" draws the walk seen from above in 8 facings (or 4), "pixel": 96 as pixel art.
 
-  a four-legged creature ("mannequin": "dog")                 a person ("mannequin": "man" | "woman" | "child")
+  a four-legged creature ("mannequin": "dog")                 a person ("mannequin": "man" | "woman" | "child" | "old_man" | "dwarf" ... PEOPLE)
     design → mannequin (LOOK) → walk → sheets                   mannequin → design → walk → sheets
 
     python creature.py design    MON.json [--yes] [--again]   PAID (OpenAI, ~$0.06): <name>/design.png, in the look of the spec's "style" picture
@@ -25,7 +25,7 @@ The spec: {"name": "boar", "style": "hero.png", "what": "a stout wild boar ... s
              it when the sheet's first moment is not standing up as the walk does). Every picture is scaled on its own: the model draws its figures at
              a different size in each. "hang": true - a floating thing's frames hang from their tops instead of standing on their bottoms
   mannequin  "dog" (every animal that stands on straight legs under its body - a wolf, a boar, a stag), "lizard" (legs out to the sides and a long
-             tail - a lizard, a newt, a crocodile), "man", "woman", "child", a .glb of your own (an animal's), or false for a creature with no walk of
+             tail - a lizard, a newt, a crocodile), a person (PEOPLE below: "man", "woman", "child", "old_man", "curvy_woman", "dwarf", "chibi" ...), a .glb of your own (an animal's), or false for a creature with no walk of
              this kind (a blob, a cloud: sheets only). Each animal's is fitted to the design: its legs' length, its body's depth
   turn       a person: degrees the body is turned toward the viewer as it walks sideways (45; 0 a flat profile)
   view       "side" (default) or "above": a game seen from above ("pitch" 30) - "facings" 8 | 4 | "cardinal", "mirror": true flips the west ones
@@ -48,7 +48,9 @@ import charpipe as CP, charlib as CL          # noqa: E402
 STANCE = 0.62                                 # of a step, each paw is on the ground (render_char.html legPose: phase < STANCE)
 NEAR = {'fore': 0.75, 'hind': 0.5}            # the near legs' (red: the right ones, RF and RH) place in the step - render_char.html PHASE
 PLANS = ('lizard',)                    # other body plans: a Tripo-made mannequin with its own rig, its walk made on it (render_char.html loadPlan), fitted to the design
-PEOPLE = ('man', 'woman', 'boy', 'girl', 'child'); PACE = 0.6                # the person mannequins; of a person's step, each foot is on the ground (only a fallback now)
+PEOPLE = ('man', 'woman', 'boy', 'girl', 'child', 'toddler', 'muscular_man', 'muscular_woman', 'heavy_man', 'heavy_woman', 'old_man', 'old_woman',
+          'tall_man', 'tall_woman', 'curvy_woman', 'idol_man', 'idol_woman', 'dwarf', 'giant', 'chibi'); PACE = 0.6                # the person mannequins; of a person's step, each foot is on the ground (only a fallback now)
+PEOPLE_SAID = ', '.join(f'"{p}"' for p in PEOPLE)
 DIRS8 = ['south', 'south-east', 'east', 'north-east', 'north', 'north-west', 'west', 'south-west']
 ANGLE = {'east': 0, 'north-east': 45, 'north': 90, 'north-west': 135, 'west': 180, 'south-west': 225, 'south': 270, 'south-east': 315}   # on the ground, degrees
 VIEWS = {'south': "walks straight toward the viewer, DOWN the picture - a FRONT view: we see its face and its front",
@@ -77,7 +79,10 @@ PLAIN = 'a plain mannequin, every limb its own colour'
 # hand's z; +90 trailed it flat behind, -90 held it flat ahead, -130 and -160 across the chest - looked at in the renders, 2026-11-28)
 SWORDS = {'small': dict(length=0.55, grip_len=0.11, grip=[0, 0, -25]), 'medium': dict(length=0.9, grip_len=0.15, grip=[0, 0, -40]),
           'large': dict(length=1.3, grip_len=0.28, grip=[0, 0, -60])}
-HEIGHT_M = {'man': 1.75, 'woman': 1.65, 'boy': 1.55, 'girl': 1.5, 'child': 1.25}
+# the bodies after the first five: made with API credits Tripo gave (2026-12-03) - they wear plain fitted shorts (a woman a sports top too) of their own grey
+HEIGHT_M = {'man': 1.75, 'woman': 1.65, 'boy': 1.55, 'girl': 1.5, 'child': 1.25, 'toddler': 0.95,
+           'muscular_man': 1.85, 'muscular_woman': 1.72, 'heavy_man': 1.75, 'heavy_woman': 1.62, 'old_man': 1.68, 'old_woman': 1.55,
+           'tall_man': 1.9, 'tall_woman': 1.8, 'curvy_woman': 1.68, 'idol_man': 1.78, 'idol_woman': 1.65, 'dwarf': 1.35, 'giant': 2.6, 'chibi': 1.0}
 # THE BOY AND THE GIRL (about twelve: the child's head is too big for them, the grown-ups' too small - the user). One model, the boy's: the girl is it with
 # the shoulders narrower and the hips a little wider (her own turnaround, a bare figure of a twelve-year-old girl, OpenAI's safety check turned down)
 GLB = {'girl': 'boy'}; SHAPE = {'girl': {'shoulder_wide': 0.88, 'hip_wide': 1.12}}      # (mannequin.json's words: a mannequin rendered before the four colours has other words - rendered again)
@@ -129,14 +134,14 @@ def load(path):
     if sw:
         sw = {'size': sw} if isinstance(sw, str) else dict(sw); sw['size'] = {'s': 'small', 'm': 'medium', 'l': 'large'}.get(str(sw.get('size', 'medium')).lower()[:1], sw.get('size'))
         if sw['size'] not in SWORDS: sys.exit('spec: "sword" is "small" (a short sword, 0.55 m), "medium" (an arming sword, 0.9 m) or "large" (a greatsword, 1.3 m) - or {"size": .., "hand": "right"}')
-        if not s['person']: sys.exit('spec: "sword" goes with a person\'s mannequin ("man", "woman", "child")')
+        if not s['person']: sys.exit('spec: "sword" goes with a person\'s mannequin (' + PEOPLE_SAID + ')')
         if s['mirrored']: sys.exit('spec: with a "sword" in one hand no facing can be flipped from its pair - the sword would change hands. Take "mirror" out')
         sw.setdefault('hand', 'right')
         sw['shape'] = {**SWORDS[sw['size']], **{k: float(sw[k]) for k in ('length', 'grip_len') if k in sw}}      # ("length", "grip_len": metres of its own - an umbrella 0.75)
     s['sword'] = sw or None
     acts = s.get('actions') or {}
     if acts:
-        if not s['person']: sys.exit('spec: "actions" (a Mixamo clip on the mannequin) go with a person\'s mannequin ("man", "woman", "child"); an animal\'s moves are "sheets"')
+        if not s['person']: sys.exit('spec: "actions" (a Mixamo clip on the mannequin) go with a person\'s mannequin (' + PEOPLE_SAID + '); an animal\'s moves are "sheets"')
         if s['above']: sys.exit('spec: "actions" are drawn in the side view for now ("view": "side")')
         for n_, a_ in acts.items():
             if a_.get('between'):
@@ -451,6 +456,9 @@ def head_ref(s, d, name):
         bt = a2.get('between')
         if n2 != name and bt and bt[1].partition('@')[0].partition(':')[0] == name: x = n2 + ':end'; break
     x = x or (a_.get('between') or [None])[0] or (a_.get('still') or {}).get('from')
+    # (none joined to it: the walk - each move on its own sheets kept the head size it was drawn with, the grander knight's wide-legged ready
+    #  stance 9 % under her walk's, her head shrinking as she stopped to fight: the user)
+    x = x or ('walk' if (d / 'out/walk.png').exists() and name != 'walk' else None)
     if not x: return None
     x = x.partition('@')[0]; x, _, at = x.partition(':'); o = d / 'out'
     try:
@@ -513,7 +521,7 @@ def mannequin(s, d, root, args):
     to the distance between its fore and hind feet - walking in the side view. A person: the bald man, woman or child as it is, walking turned `turn` degrees toward the
     viewer (the design is then drawn to IT). Either way its frames are laid out as the guide the walk is drawn on"""
     if s['mannequin'] is None: sys.exit('mannequin: the spec leaves "mannequin" out, and "what" names no man, woman, child (a boy, a girl) or animal on four legs to '
-                                        'choose one by - give it: "mannequin": "man", "woman", "child", "dog" (any four-legged animal), "lizard", an animal\'s .glb of yours, or '
+                                        'choose one by - give it: "mannequin": ' + PEOPLE_SAID + ', "dog" (any four-legged animal), "lizard", an animal\'s .glb of yours, or '
                                         'false (no walk of this kind: sheets only)')
     if not s['mannequin']: sys.exit('mannequin: this spec has "mannequin": false - its animations are "sheets"')
     if s.get('mannequin_by'): print(f'mannequin: "{s["mannequin"]}" - the spec leaves "mannequin" out, and "what" says "{s["mannequin_by"]}" (give "mannequin" for another)')
@@ -557,7 +565,7 @@ def mannequin(s, d, root, args):
     if not (d / 'design.png').exists(): sys.exit('mannequin: `design` first (or put your own design at <name>/design.png: the creature from the side, facing right, on white)')
     B = build(d); L = B['L']; fit = {k: round(B[v] / L, 3) for k, v in (('leg', 'leg'), ('body', 'depth'), ('nose_up', 'nose_up'), ('nose_out', 'nose_out'))}
     glb = HERE.parent / 'mannequins' / f"{s['mannequin']}.glb" if not str(s['mannequin']).endswith('.glb') else (root / s['mannequin'])
-    if not glb.exists(): sys.exit(f'mannequin: {glb} is not there ("mannequin": "dog", "man", "woman", "child", or an animal\'s .glb of your own)')
+    if not glb.exists(): sys.exit(f'mannequin: {glb} is not there ("mannequin": "dog", {PEOPLE_SAID}, or an animal\'s .glb of your own)')
     # ("turn": 0 - an animal is drawn straight from the side, as its design is: left to the side view's default, 45 since 0.29.0, the dog came
     # out turned toward the viewer - the stag's body short, its step 203 px of the render where it walks 251)
     print(f'mannequin: the design asks for {fit} (each a ratio to the distance between its fore and hind feet)')
@@ -1503,7 +1511,10 @@ def seen_words(a_, faces=None):
     return seen
 
 
-WHO = {'man': 'man', 'woman': 'woman', 'boy': 'boy of about twelve', 'girl': 'girl of about twelve', 'child': 'child'}
+WHO = {'man': 'man', 'woman': 'woman', 'boy': 'boy of about twelve', 'girl': 'girl of about twelve', 'child': 'child', 'toddler': 'toddler of about three',
+       'muscular_man': 'heavily muscular man', 'muscular_woman': 'strong athletic woman', 'heavy_man': 'heavy stout man', 'heavy_woman': 'heavy plump woman',
+       'old_man': 'old man, a little stooped', 'old_woman': 'old woman, a little stooped', 'tall_man': 'tall slender man', 'tall_woman': 'tall slender woman',
+       'curvy_woman': 'curvy woman', 'idol_man': 'slim young man of an idol build', 'idol_woman': 'slim young woman of an idol build', 'dwarf': 'stocky dwarf', 'giant': 'huge brutish giant', 'chibi': 'chibi figure, a very big head on a small body'}
 
 
 def legs_still(d, name):
@@ -1701,7 +1712,11 @@ def cut_action(s, d, name):
         if s['person'] and fix:
             ga = (((gq[..., 0] > gq[..., 1] + 60) & (gq[..., 0] > gq[..., 2] + 60)) | ((gq[..., 2] > gq[..., 0] + 60) & (gq[..., 2] > gq[..., 1] + 25)))
             ga = ndimage.binary_dilation(ga, iterations=max(2, round(0.05 * np.ptp(np.nonzero(gm.any(1))[0]))))
-            mb, gb = m & ~ga, gm & ~ga
+            # (and WITHOUT THE HELD THING: the mannequin's magenta stick and whatever is thin in the drawing - a long sword held up over the head was
+            #  read as the figure drawn tall, the grander knight's ready stance cut 6 % small and her cut jumping bigger after it - the user)
+            mg = ndimage.binary_dilation((gq[..., 0] > 150) & (gq[..., 2] > 150) & (gq[..., 1] < 110), iterations=2)
+            wo = np.ones((max(3, round(0.035 * np.ptp(np.nonzero(gm.any(1))[0]))),) * 2)
+            mb, gb = ndimage.binary_opening(m & ~ga, structure=wo), ndimage.binary_opening(gm & ~ga & ~mg, structure=wo)
             if mb.any() and gb.any(): rs[j] = np.ptp(np.nonzero(mb.any(1))[0]) / max(1, np.ptp(np.nonzero(gb.any(1))[0]))
             else: rs[j] = np.ptp(np.nonzero(m.any(1))[0]) / max(1, np.ptp(np.nonzero(gm.any(1))[0]))
         else: rs[j] = np.ptp(np.nonzero(m.any(1))[0]) / max(1, np.ptp(np.nonzero(gm.any(1))[0]))
@@ -1728,6 +1743,7 @@ def cut_action(s, d, name):
     if not X0 <= root <= X1: X0, X1 = min(X0, int(root) - 1), max(X1, int(root) + 1)            # (the root outside every frame: the cell is widened to it)
     cs = [f.crop((X0, Y0, X1, Y1)) for f in fr]; cs = [c.resize((max(1, round(c.width * G)), max(1, round(c.height * G))), Image.LANCZOS) for c in cs]
     ams = [m_.crop((X0, Y0, X1, Y1)).resize(c.size, Image.NEAREST) for m_, c in zip(arms, cs)]
+    HI = {'hk': None, 'fac': None, 'r': None, 'ay': None}          # (the steps below, for the hi-res copy to replay - `cut_hi`)
     # ROOM OVER THE HEAD - 8 % of the frame, for a person, whatever is fixed: a head made bigger, or a body made taller by hand (bodyedit.py), went
     # past the cell's top and was cut off (the user: "the wave's crown is cut")
     TOP = round(0.08 * max(c.height for c in cs)) if s['person'] else 0
@@ -1738,7 +1754,11 @@ def cut_action(s, d, name):
         grow = max(2, round(0.035 * max(c.height for c in cs)))
         def bare(c, m_):
             k_ = ndimage.binary_dilation(np.pad(np.asarray(m_) > 0, ((TOP, 0), (0, 0))), iterations=grow)
-            a_ = np.array(c); a_[k_, 3] = 0; return Image.fromarray(a_)
+            a_ = np.array(c); a_[k_, 3] = 0
+            # (and what is thin taken off - a blade held up by the head was measured as head, its tip as the head's top: the grander knight's
+            #  head made 1.2 times as big and her sword bent - the user)
+            w_ = max(3, round(0.035 * c.height)); keep = ndimage.binary_opening(a_[..., 3] > 128, structure=np.ones((w_, w_)))
+            a_[~keep, 3] = 0; return Image.fromarray(a_)
         bs = [bare(c, m_) for c, m_ in zip(cs, ams)]
         h0 = [(lambda ys: (ys[-1] - ys[0]) if len(ys) else None)(np.nonzero((np.asarray(b_)[..., 3] > 128).any(1))[0]) for b_ in bs]          # (each frame's height as cut)
         # (only where the face keeps one way: a head is measured against another by its look, and a turn's three-quarter head against its front
@@ -1747,16 +1767,16 @@ def cut_action(s, d, name):
         face = lambda nm, ks: [v['face'] for i, v in enumerate(hv.get(f'{nm}-east') or []) if v and i in ks]
         mine = face(name, range(n))
         if mine and max(mine) - min(mine) < 0.06:
-            _, hk = even_heads(bs); cs = [CL.rescale_head(c, k_, NECK) if abs(k_ - 1) >= 0.004 else c for c, k_ in zip(cs, hk)]; bs = [bare(c, m_) for c, m_ in zip(cs, ams)]
+            _, hk = even_heads(bs); cs = [CL.rescale_head(c, k_, NECK) if abs(k_ - 1) >= 0.004 else c for c, k_ in zip(cs, hk)]; bs = [bare(c, m_) for c, m_ in zip(cs, ams)]; HI['hk'] = list(hk)
             if max(hk) - min(hk) > 0.02: print(f'  {name}: heads evened - each made {[round(float(c), 2) for c in hk]} times as big')
         ref = head_ref(s, d, name)
-        theirs = face(ref[1], [ref[2]]) if ref is not None and ref[1] != 'walk' else []
+        theirs = face(ref[1], [ref[2]]) if ref is not None else []
         if ref is not None and mine and theirs and abs(float(np.median(mine)) - theirs[0]) < 0.06:
             ref = ref[0]
             px, CL.PX = CL.PX, 1.0
             try:
                 g = float(np.median([CL.head_scale(ref, c, NECK) for c in bs])); fac = min(1.15, max(0.87, 1 / g))
-                if abs(fac - 1) >= 0.01: cs = [CL.rescale_head(c, fac, NECK) for c in cs]; print(f'  {name}: heads made {fac:.2f} times as big - as the move next to it has them')
+                if abs(fac - 1) >= 0.01: cs = [CL.rescale_head(c, fac, NECK) for c in cs]; HI['fac'] = fac; print(f'  {name}: heads made {fac:.2f} times as big - as the move next to it has them')
             finally: CL.PX = px
         # THE HEIGHT KEPT: a head made smaller (or bigger) took the top of the head down (or up) with it - the 8-a-sheet wave, its heads drawn big on a
         # short body, came out 6 px under the hello once its heads were evened (the user: "she shrinks as the wave begins"). Each frame stretched back
@@ -1766,7 +1786,7 @@ def cut_action(s, d, name):
         r_ = [a_ / b_ if a_ and b_ else 1.0 for a_, b_ in zip(h0, h1)]
         ay_ = (info['ground'] - Y0) * G + TOP
         if any(abs(v - 1) > 0.004 for v in r_):
-            cs = [stretch_up(c, v, ay_) if abs(v - 1) > 0.004 else c for c, v in zip(cs, r_)]
+            cs = [stretch_up(c, v, ay_) if abs(v - 1) > 0.004 else c for c, v in zip(cs, r_)]; HI['r'], HI['ay'] = list(r_), ay_
             print(f'  {name}: each frame its height again after the heads - stretched up {[round(v, 3) for v in r_]} times')
     # ("take": [k, ...] - only those of the drawn frames kept, in that order: the user, "the stop's frames halved" - fewer frames, nothing drawn again)
     tk = s['actions'][name].get('take')
@@ -1783,6 +1803,7 @@ def cut_action(s, d, name):
     strip = Image.new('RGBA', (cw2 * n, ch2), (0, 0, 0, 0))
     for i, c in enumerate(cs): strip.alpha_composite(c, (i * cw2 + 2 + SIDE, 2))
     strip.save(d / f'out/{name}.png', optimize=True)
+    if s['person'] and not s['pixel']: cut_hi(d, name, fr, (X0, Y0, X1, Y1), G, TOP, SIDE, (cw2, ch2), HI, tk)
     meta = {'cell': [cw2, ch2], 'n': n, 'align': 'bottom', 'top': TOP, 'side': SIDE, 'anchor': [round((root - X0) * G + 2 + SIDE, 1), round((info['ground'] - Y0) * G + 2 + TOP, 1)],
             'fps': s['actions'][name]['fps'], 'loop': s['actions'][name]['loop'], 'overlap': ov}
     tr = cut_trail(s, d, name, info, lambda rx, ry, i: (((cw - round((x1 - x0) * k)) // 2 + (rx - x0) * k + P + mv[i] - X0) * G + 2 + SIDE,
@@ -1804,6 +1825,22 @@ def feet_mid(m):
     if not len(ys): return float('nan')
     band = m[max(ys[0], ys[-1] - max(2, round(0.04 * np.ptp(ys)))):ys[-1] + 1]; xs = np.nonzero(band.any(0))[0]; return (xs[0] + xs[-1]) / 2
 
+
+
+def cut_hi(d, name, fr, box, G, TOP, SIDE, cell, HI, tk):
+    """THE STRIP AGAIN AT 2-4 TIMES THE GAME'S SIZE (out/<name>-hi.png - nearer the drawing's own), every step of the cut replayed on it: the
+    changes made by hand in bodyedit.py are laid on this and the frame made small once, at the end - laid on the game-sized strip, each change
+    resampled what was already small, and a frame made bigger came out soft (the user: "the quality got worse")"""
+    SS = int(max(2, min(4, round(1 / max(G, 1e-6)))))
+    X0, Y0, X1, Y1 = box; cs = [f.crop(box) for f in fr]; cs = [c.resize((max(1, round(c.width * G * SS)), max(1, round(c.height * G * SS))), Image.LANCZOS) for c in cs]
+    if TOP: cs = [_pad_top(c, TOP * SS) for c in cs]
+    if HI.get('hk'): cs = [CL.rescale_head(c, k_, NECK) if abs(k_ - 1) >= 0.004 else c for c, k_ in zip(cs, HI['hk'])]
+    if HI.get('fac'): cs = [CL.rescale_head(c, HI['fac'], NECK) for c in cs]
+    if HI.get('r'): cs = [stretch_up(c, v, HI['ay'] * SS) if abs(v - 1) > 0.004 else c for c, v in zip(cs, HI['r'])]
+    if tk: cs = [cs[i] for i in tk]
+    cw2, ch2 = cell; strip = Image.new('RGBA', (cw2 * SS * len(cs), ch2 * SS), (0, 0, 0, 0))
+    for i, c in enumerate(cs): strip.alpha_composite(c, ((i * cw2 + 2 + SIDE) * SS, 2 * SS))
+    strip.save(d / f'out/{name}-hi.png', compress_level=6)
 
 
 def stretch_up(im, k, ay):

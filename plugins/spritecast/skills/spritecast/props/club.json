@@ -1,0 +1,6 @@
+{
+ "_": "Quaternius, Low Poly Medieval Weapons (CC0, opengameart.org/content/low-poly-medieval-weapons): Club, its texture laid on. forward: where it points from the end held; grip_at: where the fist closes, a share of its length from that end",
+ "forward": "+y",
+ "grip_at": 0.15,
+ "what": "a wooden club"
+}

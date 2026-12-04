@@ -7,14 +7,14 @@ Three OKs: the turnaround, the 3D (with its renders), the drawing (with the stri
 the 3D; the 3D renders are the frames, softer - no image model draws them (it still draws the turnaround, ~$0.09, unless you give your
 own rigged model as "rig_glb").
 
-    python charpipe.py turnaround CHAR.json [--yes]   PAID (OpenAI, ~$0.09): front / right / back turnaround; the left view mirrored from the right
+    python charpipe.py turnaround CHAR.json [--yes]   PAID (OpenAI, ~$0.09): front / right / back turnaround (the left mirrored from the right for Meshy only)
     python charpipe.py 3d         CHAR.json [--yes]   PAID (Tripo ~75 credits): model + rig + walk and idle, then rendered (free) - look before `draw`
     python charpipe.py draw       CHAR.json [--yes] [--only south,east,idle] [--again]
                                                       PAID (OpenAI, ~$0.10 a sheet of 4, ~$2 in all - every facing drawn; ~$1.3 with
                                                       "mirror": true, the west side flipped from the east): front first, the rest follow it;
                                                       when every facing is drawn, `finish` and `preview` run by themselves
   the same steps one at a time:
-    python charpipe.py model      CHAR.json [--yes]   PAID (~30 Tripo credits; or Meshy with "modeler": "meshy"): the 3D model from the four views
+    python charpipe.py model      CHAR.json [--yes]   PAID (~30 Tripo credits; or Meshy with "modeler": "meshy"): the 3D model from the drawn views (front, right, back)
     python charpipe.py rig        CHAR.json [--yes]   PAID (Tripo, ~45 credits): rig + walk + idle, made renderable, feet planted; then render
     python charpipe.py render     CHAR.json           free: the walk (frames × 8 facings) and the idle (8 facings), each with its 3D shadow
                                                       ("facings": 4 in the spec: the four diagonals only, about half the drawing;
@@ -249,6 +249,21 @@ TURN_ANIMAL = ("A turnaround sheet for 3D modeling of the animal in image 1{face
 
 def cut_views(d):
     im = Image.open(d / 'turnaround/turn.png').convert('RGB'); a = np.array(im).astype(int)
+    # A GROUND LINE drawn under all three (a chibi mage's sheet, 0.37: "expected three figures, found 1"): a thin band of rows dark across
+    # most of the sheet - a few rows at most, where a hat brim or the shoulders of three figures run on for many - is taken out first
+    dark = (a.min(2) < 160).mean(1) > 0.35; y = 0
+    while y < len(dark):
+        if dark[y]:
+            y0 = y
+            while y < len(dark) and dark[y]: y += 1
+            if y - y0 <= 6:
+                # only where it is a LINE ON THE PAPER: white a few rows above and below it - three orange skirts side by side at one
+                # height read as a "line" too, and a band was whitened through the merchant's skirt (Tripo made it thin strings that
+                # stretched in the walk - the user: "the merchant's hand is odd when she walks")
+                up, dn = a[max(0, y0 - 5)], a[min(len(a) - 1, y + 4)]; paper = (up.min(1) > 235) & (dn.min(1) > 235)
+                for yy in range(max(0, y0 - 1), min(len(a), y + 1)): a[yy][paper & (a[yy].min(1) < 235)] = 255
+        y += 1
+    im = Image.fromarray(a.astype(np.uint8))
     ink = (a.min(2) < 235).any(0); runs, i = [], 0
     while i < len(ink):
         if ink[i]:
@@ -258,8 +273,12 @@ def cut_views(d):
         i += 1
     if len(runs) != 3: sys.exit(f'turnaround: expected three figures, found {len(runs)} - draw it again (--again)')
     for (x0, x1), n in zip(runs, ['front', 'side', 'back']):
-        im.crop((max(0, x0 - 40), 0, min(im.width, x1 + 40), im.height)).save(d / f'turnaround/{n}.png')
-    Image.open(d / 'turnaround/side.png').transpose(Image.FLIP_LEFT_RIGHT).save(d / 'turnaround/left.png')   # the outfit is symmetrical
+        # the margin round each figure kept white: the next one's fingertips or hat star reached into it and Tripo made them a piece
+        # floating by the hand (the user, 0.37: "the sides are not cut clean")
+        v = np.array(im.crop((max(0, x0 - 40), 0, min(im.width, x1 + 40), im.height))); l = x0 - max(0, x0 - 40)
+        v[:, :l] = 255; v[:, l + (x1 - x0):] = 255
+        Image.fromarray(v).save(d / f'turnaround/{n}.png')
+    Image.open(d / 'turnaround/side.png').transpose(Image.FLIP_LEFT_RIGHT).save(d / 'turnaround/left.png')   # (Meshy's; Tripo is given the three drawn views only - 0.37)
 
 
 def turnaround(s, d, args):
@@ -282,7 +301,7 @@ def meshy(method, path, body=None):
 def model_meshy(s, d, args, out):
     if not gate(args, 'model: Meshy multi-image-to-3d, about 30 Meshy credits, a few minutes'): return
     uri = lambda p: 'data:image/png;base64,' + base64.b64encode(Path(p).read_bytes()).decode()
-    body = {'image_urls': [uri(d / f'turnaround/{n}.png') for n in ('front', 'side', 'left', 'back')], 'ai_model': 'latest', 'should_texture': True,
+    body = {'image_urls': [uri(d / f'turnaround/{n}.png') for n in ('front', 'side', 'left', 'back')],      # (Meshy keeps the mirrored left: from three it smeared the left side's colours - character.md) 'ai_model': 'latest', 'should_texture': True,
             'enable_pbr': False, 'texture_resolution': '2k', 'should_remesh': True, 'topology': 'quad', 'target_polycount': 40000, 'pose_mode': 'a-pose',
             'target_formats': ['glb'], 'multi_view_thumbnails': True}
     tid = meshy('POST', '/multi-image-to-3d', body)['result']; t0 = time.time()
@@ -328,7 +347,11 @@ def upload(path, name, ctype):
 
 def model_tripo(s, d, args, out):
     if not gate(args, 'model: Tripo multiview-to-model, about 30 Tripo credits (40 if it has to be coloured again), a few minutes'): return
-    tok = {v: upload(d / f'turnaround/{f}.png', f'{f}.png', 'image/png') for v, f in (('front', 'front'), ('right', 'side'), ('left', 'left'), ('back', 'back'))}
+    # THE THREE DRAWN VIEWS ONLY (0.37): the left one is the right mirrored, nothing new in it - and where the outfit is not the same both
+    # sides it is wrong: the chibi mage's satchel, worn across the body, came out on BOTH hips (the user: "mirrored, the bag is on both sides";
+    # then "why send two sides at all - one is enough, symmetric or not"). From the right side alone Tripo makes the left: one bag, one strap
+    views = (('front', 'front'), ('right', 'side'), ('back', 'back'))
+    tok = {v: upload(d / f'turnaround/{f}.png', f'{f}.png', 'image/png') for v, f in views}
     tid, t = tripo_run('/generation/multiview-to-model', {'inputs': [{v: k} for v, k in tok.items()], 'model': 'v3.1-20260211', 'texture': True,
                                                           'pbr': False, 'face_limit': 60000})
     fetch = lambda u, p: Path(p).write_bytes(urllib.request.urlopen(urllib.request.Request(u, headers={'User-Agent': 'Mozilla/5.0'}), timeout=600).read())
@@ -337,7 +360,7 @@ def model_tripo(s, d, args, out):
     (d / 'model/tripo-task.txt').write_text(tid)       # `rig` rigs this task directly (no upload)
     credits = t.get('credits_consumed') or 0
     if grey_texture(out):                              # it happens: texture asked for, a flat grey one sent back
-        print('model: Tripo sent the model back uncoloured - texturing it again from the four views (about 10 Tripo credits)')
+        print('model: Tripo sent the model back uncoloured - texturing it again from the views (about 10 Tripo credits)')
         _, t = tripo_run('/models/texture', {'input': tid, 'model': 'v3.5-20260815', 'texture_prompt': {'images': [{v: k} for v, k in tok.items()]},
                                              'texture_quality': 'standard', 'pbr': False})
         url = next(u for k, u in (t.get('output') or {}).items() if isinstance(u, str) and u.startswith('http') and 'model' in k)
@@ -357,7 +380,7 @@ def grey_texture(glb):
 
 
 def model(s, d, args):
-    """the 3D model from the four views: Tripo by default (one 3D account for model and rig), or Meshy ("modeler": "meshy")"""
+    """the 3D model from the turnaround's views (Tripo: the three drawn; Meshy: with the mirrored left too): Tripo by default (one 3D account for model and rig), or Meshy ("modeler": "meshy")"""
     out = d / 'model/model.glb'
     if out.exists() and not args.again: return print(f'model: {out} is there (--again to make it anew)')
     if not (d / 'turnaround/left.png').exists(): sys.exit('model: run `turnaround` first')
@@ -554,6 +577,10 @@ def render(s, d, only=None):
             print(f"render: {name}: can't hold \"{h['kind']}\" (known: umbrella, sword, pistol, watergun) or the rig has no {h.get('hand', 'right')} hand bone"); return False
         carried = (not only) and put(s.get('hold'), 'walk', i['clip'], i['t'])
         pg.evaluate('(w) => { window.wantHeld = w; }', bool(carried))
+        # "canvas" in the spec: the walk's and the standing frame's room, px at the walk's 512 scale (the same middle, the same size of figure) -
+        # a long shadow ran off the 512 picture: a tall witch hat's, cast up-left by the sun, cut flat at the frame's edge (0.38, the user: "the
+        # mage's shadow is cut"). An action has its own "canvas"
+        if not only: pg.evaluate('(px) => window.setCanvas(px)', int(s.get('canvas', 512)))
         for dr in ([] if only else rdirs):                   # (--only <actions>: those alone, the walk's renders kept)
             for k, u in enumerate(pg.evaluate('(a) => window.frames(...a)', [w['clip'], dr, s['frames'], w['t0'], w['t1'], s['head_up'], s['shoulder_up'], s['shoulder_wide'], True])):
                 save(u, d / f'render/walk-{dr}-{k}.png')
@@ -575,11 +602,14 @@ def render(s, d, only=None):
             save(pg.evaluate('window.shadowShots')[0], d / f'render/idle-{dr}-s.png')
             if carried: save(pg.evaluate('window.heldShots')[0], d / f'render/idle-{dr}-held.png'); save(pg.evaluate('window.bodyShots')[0], d / f'render/idle-{dr}-body.png')
             if sg: pg.evaluate('([k, o]) => window.setHold(k, o)', [HELD['h']['kind'], HELD['h']])
-        pg.evaluate('() => { window.wantHeld = false; }'); pg.evaluate('() => window.clearHold()')
+        pg.evaluate('() => { window.wantHeld = false; }'); pg.evaluate('() => window.clearHold()'); pg.evaluate('() => window.setCanvas(512)')
         if not only and not carried:                         # an earlier render's carried thing is not this one's
             for f in list((d / 'render').glob('walk-*-held.png')) + list((d / 'render').glob('walk-*-body.png')) + list((d / 'render').glob('idle-*-held.png')) + list((d / 'render').glob('idle-*-body.png')): f.unlink()
         clips = {c['name']: c['duration'] for c in info['clips']}
         for name, a in [(n, x) for n, x in s['actions'].items() if not only or n in only]:   # each action through its clip (a one-shot one from its first frame to its last)
+            if not a.get('hold'):            # (an action that held a thing before and holds none now - the chibi mage's wand taken away, 0.38: its
+                # old held/body renders stayed, a size from another canvas, and pixelart.py stopped on them - gone with the hold)
+                for f in list((d / 'render').glob(f'{name}-*-held.png')) + list((d / 'render').glob(f'{name}-*-body.png')): f.unlink()
             bt = a.get('between')            # "between": [from, to] - the poses that join one animation to another's first pose (no clip has them)
             if bt: ends, a = between_ends(s, a)
             if a['clip'] not in clips: print(f"render: {name}: no clip \"{a['clip']}\" in the rig ({', '.join(clips)}) - left out"); continue

@@ -138,7 +138,7 @@
       "source": {
         "source": "github",
         "repo": "microsoft/playwright",
-        "sha": "80290e838ba588b841e49c0945dc5ac2f2dbc82f"
+        "sha": "e1b5fc9cb6fead8d494ecfa5a2557a72c5dd76f3"
       },
       "strict": false,
       "skills": [
@@ -161,7 +161,7 @@
       "source": {
         "source": "github",
         "repo": "Meowa-AI/meowa-skills",
-        "sha": "c0857d44c06cab49a5c1f4b879a93b66e9153b94"
+        "sha": "cf77eb56758363a11bf7bdc2e2f1b2ae97f74815"
       },
       "strict": false,
       "skills": [
@@ -180,7 +180,7 @@
       "name": "spritecast",
       "displayName": "SpriteCast",
       "source": "./plugins/spritecast",
-      "version": "0.1.1",
+      "version": "0.1.2",
       "description": "SpriteCast skill: game sprites at true size and camera angle from a 3D guide (Sunghwan0112/spritecast, MIT), copied into this repo and synced daily"
     }
   ]

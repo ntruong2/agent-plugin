@@ -67,7 +67,7 @@ below and read its reference file before the first step** - this file says what 
 | a lightning dash (drawn sprites): the body across in an instant, a bolt, afterimages, flashes | `dashfx.py` | creature.md "A lightning dash" | - | nothing |
 | a move from elsewhere on the rig (Mixamo FBX, Quaternius / RobotExpressive GLB - CC0, SOMA BVH); a move made of moves; attacks that join into a combo | `addclip.py`, `compose.py`, `motion.py` | character.md "Moves that join" | - | nothing |
 | files for Godot, Unity, Phaser, Aseprite | `export.py` | below | - | nothing |
-| fixing by hand | `touchup.py`; `pixeledit.py`; `bodyedit.py` (a drawn character's proportions and moves, white left over erased, the play order, an effect's muzzle on the drawn frames, the effect shown and turned off frame by frame and kind by kind); `propedit.py` (a held model's muzzle) | touchup.md; pixel.md "Fixing by hand"; creature.md "Proportions by hand" | - | nothing |
+| fixing by hand | `touchup.py`; `pixeledit.py`; `bodyedit.py` (a drawn character's proportions and moves, white left over erased, the play order, an effect's muzzle on the drawn frames, the effect shown and turned off frame by frame and kind by kind, a frame's whole size about the feet - laid on a hi-res copy, so a change keeps the cut's sharpness); `propedit.py` (a held model's muzzle) | touchup.md; pixel.md "Fixing by hand"; creature.md "Proportions by hand" | - | nothing |
 
 Two flows are called a creature: a monster for a SIDE view, drawn in 2D with no 3D model of it, is `creature.py`; an ISOMETRIC prop
 whose parts move (a ghost) is `proprig.py` + `propanim.py`.
@@ -150,7 +150,9 @@ monsters, townspeople - use `creature.py` below, not a 3D model each.
 - **On the mannequin (`creature.py`), most moves need no download** *(the user)*: Quaternius's Universal Animation Library 1 and 2 and
   RobotExpressive (CC0) come with the skill (`motions/`, credited in README) and are read as they are, joined into a new move by `compose.py`, straightened and kept on the ground as they are carried
   - creature.md "Moves from elsewhere". Mixamo still works; offer it when no free move fits.
-- **Weapons and effects on the mannequin**: a held 3D model (`"hold": {"kind": "pistol", "model": "pistol.glb"}` - `props/`), both hands
+- **Weapons and effects on the mannequin**: a held 3D model (`"hold": {"kind": "pistol", "model": "pistol.glb"}` - `props/`; a sword:
+  `"hold": {"kind": "sword", "model": "short-sword.glb", "length": 0.5}` - and `dagger`, `long-sword`, `katana`, `axe`, `club`, `spear`: Quaternius's
+  CC0 weapons in `props/` (props/README.md: their lengths), the fist found on the grip), both hands
   on it (`"support"`), and effects for drawn sprites (`"trail"`: `"muzzle"` for a shot - with its bullet, a sprite of its own the exported
   character fires; `"slash"` for a cut; `"lightning"` - a bolt drawn at sprite size, a ring on a sideways cut, an afterimage, the body lit at
   the hit, a strike into the ground, each a kind turned off by frame in `bodyedit.py`) - creature.md "A thing of its own in the hand"; a
@@ -179,12 +181,13 @@ For what a game needs many of, no 3D model of each is made. A spec with `"style"
   a dog's legs) → `walk` (PAID: 8 frames on those poses).
 - **One with its legs out to the sides** (a lizard, a gecko, a newt, a crocodile; `"mannequin": "lizard"`): the same steps on the grey
   lizard - fitted to the design's leg length and body depth, walking in a trot with its body bending in an S.
-- **A person** (`"mannequin": "man" | "woman" | "boy" | "girl" | "child"`): `mannequin` FIRST (free: the bald figure walking, and standing in the view
+- **A person** (`"mannequin": "man" | "woman" | "boy" | "girl" | "child" | "toddler"`, a build of a man or a woman - `"muscular_man"`, `"heavy_woman"`, `"old_man"`, `"tall_woman"`, `"idol_man"`, `"curvy_woman"` ... - or `"dwarf"`, `"giant"`, `"chibi"`: creature.py PEOPLE, all 20 in docs/mannequins.gif; the builds wear plain fitted shorts of their own grey): `mannequin` FIRST (free: the bald figure walking, and standing in the view
   the design is drawn in) → `design` (PAID: the character drawn standing as the mannequin stands, of its build) → `walk` (PAID). No
   fitting for people. Every mannequin has EYES - two black dots on a person's face, one on each side of an animal's head - and each action's prompt
   says, frame by frame from the 3D, where it turns its back or bows its head: on a bald round head the image model could not tell its back from
   its face (a recovery from a spinning cut, her back to the viewer, came back drawn face up). Left out, `"mannequin"` is chosen from `"what"` - a man, a woman, a boy or a girl (about twelve), a child (a little
-  one), an animal on four legs (the dog), an age moving it; `mannequin` prints the word that chose it.
+  one), a toddler, a dwarf, a giant (an ogre, a troll), a chibi, an animal on four legs (the dog), an age moving it (60 and over: old), a build said of
+  the man or the woman (stout, old, muscular, curvy, idol, tall) moving it onto that build; `mannequin` prints the word that chose it.
 - **Walking with a weapon** (`"sword": "small" | "medium" | "large"`, or `{"length": m}`): the mannequin holds a magenta stick; the walk is
   drawn with the weapon of the DESIGN along it (draw the design holding it). Kept out of the body; only the holding hand holds it. A long one:
   `"grip"` for the walk, `"stand_grip"` for the standing picture, `"clear": false` (reference/creature.md, A sword in the hand).
@@ -198,7 +201,8 @@ For what a game needs many of, no 3D model of each is made. A spec with `"style"
   PAID picture a facing (~$0.06 each; `walk --only south-east` first, show it, then the rest), the design may be the side view's.
   `out/walk-<facing>.png`, `out/stand-<facing>.png`, an `anchor` (the ground under the figure) and a `[across, down]` step each.
 - **Pixel art - from the side or from above: the character's own 3D model** (Tripo: `charpipe.py` + `pixelart.py`, as the Rain Girl game
-  was made), not the mannequin - the user's call: the mannequin is for painted sprites. Shrunk to sprite pixels it leaves the image model
+  was made), not the mannequin - the user's call: the mannequin is for painted sprites. Several characters for one game: the same
+  `pixelart.py --body N` for each (sized by the neck bone - a hat does not shrink the body as it does by `--px`). Shrunk to sprite pixels it leaves the image model
   too little to follow (a held umbrella a line one pixel wide hung down in three frames of eight where the 3D swung it forward; a walk's
   legs came out wrong). `"pixel": 96` still runs on the mannequin (`pixeldesign` first, two PAID sheets a facing ~$0.07 each, actions in
   the side view ~3 sheets; `mannequin` prints a NOTE) - only when the user asks for it after hearing this.

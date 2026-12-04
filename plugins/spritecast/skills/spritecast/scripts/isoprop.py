@@ -79,7 +79,9 @@ POSE_DOING = {'stand': 'standing', 'wave': 'standing and waving one hand', 'poin
 
 
 SIDES = {'left': 1, 'right': -1}          # the figure's own left and right
-BODIES = {'man': 1.75, 'woman': 1.65, 'boy': 1.55, 'girl': 1.5, 'child': 1.25}      # the mannequins (mannequins/<body>.glb) and the height each is given when the spec gives none, m
+BODIES = {'man': 1.75, 'woman': 1.65, 'boy': 1.55, 'girl': 1.5, 'child': 1.25, 'toddler': 0.95,
+          'muscular_man': 1.85, 'muscular_woman': 1.72, 'heavy_man': 1.75, 'heavy_woman': 1.62, 'old_man': 1.68, 'old_woman': 1.55,
+          'tall_man': 1.9, 'tall_woman': 1.8, 'curvy_woman': 1.68, 'idol_man': 1.78, 'idol_woman': 1.65, 'dwarf': 1.35, 'giant': 2.6, 'chibi': 1.0}      # the mannequins (mannequins/<body>.glb) and the height each is given when the spec gives none, m
 
 
 def resolve_pose(p):

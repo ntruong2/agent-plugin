@@ -13,8 +13,9 @@ PYTHON pixelart.py CHAR.json                         # the plan and its cost - s
 PYTHON pixelart.py CHAR.json --dirs south-east --yes # draws what is missing
 ```
 
-`--px 96` the standing figure's height (96 is what works; see "Sizes"), `--clips walk,slash,throw` which animations (walk by
-default; any action in the spec), `--dirs` which facings (the spec's: all eight, the four diagonals with `"facings": 4`, or the four cardinals with `"cardinal"`), `--again NAME` one sheet anew (a name from the
+`--px 96` the standing figure's height (96 is what works; see "Sizes"), or `--body 58` instead: the feet to the neck bone 58 px, a hat
+or hair above it as tall as it comes - **give every character of one game the same `--body`**: by `--px` the hat counts in the height, and four chibis at 96 came out with bodies a fifth apart (a witch hat made the mage small, a hatless merchant big), `--clips walk,slash,throw` which animations (walk by
+default; any action in the spec - **give every animation of the set at once**: a build of `--clips slash` alone writes a `pixel.json` with the slash only, the walk dropped; the drawn sheets are kept, so `--clips walk,slash` again is free), `--dirs` which facings (the spec's: all eight, the four diagonals with `"facings": 4`, or the four cardinals with `"cardinal"`), `--again NAME` one sheet anew (a name from the
 plan: `walk-south-east-1`), `--partial` put together what is drawn already, to look at.
 
 **Always show the plan first** (the run without `--yes`): it lists the sheets and the cost (~$0.075 a sheet). Then one facing of one

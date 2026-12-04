@@ -83,9 +83,11 @@ def main(spec, WANT=WANT, sd=None, colour=False):
         pg.evaluate('() => { window.wantDepth = true; }')
         clips = {c['name']: c['duration'] for c in info['clips']}; w = s['walk']
         pose = [s['head_up'], s['shoulder_up'], s['shoulder_wide'], bool(colour)]; ren = d / 'render'
+        if WANT.get('walk'): pg.evaluate('(px) => window.setCanvas(px)', int(s.get('canvas', 512)))      # (the walk's own room, as `render` gave it - 0.38)
         for dr in WANT.get('walk', []):
             pg.evaluate('(a) => window.frames(...a)', [w['clip'], dr, s['frames'], w['t0'], w['t1']] + pose)
             for k, u in enumerate(pg.evaluate('window.depthShots')): save(u, out / f'walk-{dr}-{k}.png')
+        pg.evaluate('() => window.setCanvas(512)')
         for name, a in s['actions'].items():           # as charpipe.render: the same times, canvas and held thing
             ends = None
             if a.get('between'): ends, a = CP.between_ends(s, a)

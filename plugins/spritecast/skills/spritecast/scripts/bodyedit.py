@@ -76,7 +76,21 @@ def apply_erase(fr, op):
     A[m | rim] = 0; return Image.fromarray(A)
 
 
-def apply_op(fr, op, ay, arms=None):
+def apply_scale(fr, op, ax, ay):
+    """THE WHOLE FRAME made `scale` times as big about the feet (the anchor: x `ax`, the ground `ay`) - the user: "that one frame was drawn
+    small - let me make the whole of it bigger" """
+    from scipy import ndimage
+    k = float(op.get('scale', 1))
+    if abs(k - 1) < 1e-3: return fr
+    A = np.asarray(fr).astype(float); H, W = A.shape[:2]; gy, gx = np.mgrid[0:H, 0:W].astype(float)
+    pre = A.copy(); pre[..., :3] *= pre[..., 3:4] / 255
+    out = np.stack([ndimage.map_coordinates(pre[..., c], [ay + (gy - ay) / k, ax + (gx - ax) / k], order=1, mode='constant', cval=0) for c in range(4)], -1)
+    al = out[..., 3:4]; out[..., :3] = np.where(al > 0, out[..., :3] * 255 / np.maximum(al, 1e-6), 0)
+    return Image.fromarray(np.clip(out, 0, 255).astype(np.uint8))
+
+
+def apply_op(fr, op, ay, arms=None, ax=None):
+    if op.get('scale'): return apply_scale(fr, op, fr.width / 2 if ax is None else ax, ay)
     if op.get('erase'): return apply_erase(fr, op)
     if op.get('poly'): return apply_poly(fr, op)
     pm = protect_mask(op, fr.height, fr.width)
@@ -242,15 +256,39 @@ def save_ops(d, name, ops):
     (o / f'{name}-edits.json').write_text(json.dumps({'top': m.get('top', 0), 'side': m.get('side', 0), 'ops': ops}, indent=1))
 
 
+def scaled_op(op, k):
+    """an edit's points and lengths, in px of a strip `k` times as big (out/<move>-hi.png)"""
+    q = dict(op)
+    for key in ('y0', 'y1', 'x0', 'x1', 'x', 'y', 'r', 'feather'):
+        if q.get(key) is not None and not isinstance(q[key], str): q[key] = q[key] * k
+    for key in ('poly', 'pts'):
+        if q.get(key): q[key] = [[x_ * k, y_ * k] for x_, y_ in q[key]]
+    if q.get('protect'): q['protect'] = [[v * k for v in b_] for b_ in q['protect']]
+    return q
+
+
 def strip_of(d, name, ops):
     o = d / 'out'; cut = o / f'{name}-cut.png'; src = cut if cut.exists() else o / f'{name}.png'
-    meta = json.loads((o / 'creature.json').read_text())[name]; w, h = meta['cell']; n = meta['n']; ay = meta['anchor'][1]
+    meta = json.loads((o / 'creature.json').read_text())[name]; w, h = meta['cell']; n = meta['n']; ax, ay = meta['anchor']
     im = Image.open(src).convert('RGBA'); out = Image.new('RGBA', im.size, (0, 0, 0, 0))
+    hi = o / f'{name}-hi.png'
+    if ops and hi.exists():
+        # THE CHANGES LAID ON THE HI-RES COPY (creature.py's cut: 2-4 times the size), each frame made small once at the end - laid on the
+        # game-sized strip, a frame made bigger came out soft (the user: "the quality got worse")
+        H = Image.open(hi).convert('RGBA'); k = H.width / im.width
+        if abs(k - round(k)) < 1e-6 and abs(H.height / im.height - k) < 1e-6:
+            k = int(round(k)); W_, H_ = w * k, h * k
+            for j in range(n):
+                fr = H.crop((j * W_, 0, (j + 1) * W_, H_))
+                for op in ops:
+                    if op.get('frame', 'all') in ('all', j): fr = apply_op(fr, scaled_op(op, k), ay * k, None, ax * k)
+                out.paste(fr.convert('RGBa').resize((w, h), Image.LANCZOS).convert('RGBA'), (j * w, 0))
+            return out
     af = d / f'{name}-arms.png'; arms = Image.open(af).convert('L') if af.exists() else None          # (where its arms are: creature.py's cut)
     for k in range(n):
         fr = im.crop((k * w, 0, (k + 1) * w, h)); ar = arms.crop((k * w, 0, (k + 1) * w, h)) if arms is not None and arms.size == im.size else None
         for op in ops:
-            if op.get('frame', 'all') in ('all', k): fr = apply_op(fr, op, ay, ar)
+            if op.get('frame', 'all') in ('all', k): fr = apply_op(fr, op, ay, ar, ax)
         out.paste(fr, (k * w, 0))
     return out
 

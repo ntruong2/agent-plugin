@@ -873,6 +873,36 @@ function propHeld(o, lenDefault) {
   }
   return g;
 }
+// A SWORD FROM A 3D MODEL (0.37.1, the user: "the knight's sword looks odd - didn't we have CC0 assets?"): Quaternius's CC0 weapons in props/.
+// "forward": the way the blade points from the hilt ("+z" by default). The crossguard is found as the widest slice along it; the fist closes
+// halfway between the pommel's end and the guard; the blade's flat (its widest side) turned to face the hand's +z, as the stick's would.
+function swordModel(o) {
+  const src = PROPS[o.model].clone(true); src.updateMatrixWorld(true);
+  const F = axisOf(o.forward || '+z'); const pts = []; src.traverse((m) => { if (m.isMesh) { const p = m.geometry.attributes.position, v = new THREE.Vector3();
+    for (let i = 0; i < p.count; i++) { v.fromBufferAttribute(p, i).applyMatrix4(m.matrixWorld); pts.push(v.clone()); } } });
+  const f = pts.map((p) => p.dot(F)), fl = Math.min(...f), fh = Math.max(...f), len = fh - fl;
+  // the two axes across the blade: the one it is widest along (the guard's width) and the other (its thickness)
+  const others = ['x', 'y', 'z'].map((a) => axisOf('+' + a)).filter((a) => Math.abs(a.dot(F)) < 0.5);
+  const spread = (a) => { const d = pts.map((p) => p.dot(a)); return Math.max(...d) - Math.min(...d); };
+  const Wd = spread(others[0]) >= spread(others[1]) ? others[0] : others[1], Th = new THREE.Vector3().crossVectors(F, Wd);
+  let gu = fl + 0.3 * len, best = -1;                         // the guard: the widest slice in the lower half
+  for (let t = 0.02; t < 0.5; t += 0.02) { const lo = fl + t * len, sl = pts.filter((p, i) => f[i] >= lo && f[i] < lo + 0.04 * len);
+    if (sl.length) { const w = Math.max(...sl.map((p) => p.dot(Wd))) - Math.min(...sl.map((p) => p.dot(Wd))); if (w > best) { best = w; gu = lo + 0.02 * len; } } }
+  // A HAFTED THING (an axe, a club, a spear - no guard, its weight at the far end): "grip_at", where the fist closes as a share of its length
+  // from the end held (props/axe.json 0.18, spear 0.38); the hand's span either side of it is the grip
+  if (o.grip_at != null) gu = fl + Math.min(0.9, o.grip_at * 2 + 0.06) * len;
+  const gm = o.grip_at != null ? fl + o.grip_at * len : (fl + gu) / 2;
+  const gs = pts.filter((p, i) => o.grip_at != null ? Math.abs(f[i] - gm) < 0.06 * len : (f[i] >= fl && f[i] < gu - 0.01 * len));
+  const gc = gs.reduce((a, p) => a.add(p), new THREE.Vector3()).multiplyScalar(1 / Math.max(1, gs.length)); gc.addScaledVector(F, gm - gc.dot(F));
+  const L = (o.length || 0.9) / (o.size || 1.7), k = L / len;
+  const M = new THREE.Matrix4().makeBasis(Th, F, Wd).invert(); const q = new THREE.Quaternion().setFromRotationMatrix(M);   // F -> +y, the flat -> +z
+  const inner = new THREE.Group(); inner.add(src); src.position.copy(gc).multiplyScalar(-1);
+  const g = new THREE.Group(); inner.quaternion.copy(q); inner.scale.setScalar(k); g.add(inner);
+  const rad = gs.length ? Math.max(...gs.map((p) => p.clone().sub(gc).addScaledVector(F, -p.clone().sub(gc).dot(F)).length())) : 0.02 * len;
+  g.userData.grip = { at: [0, 0, 0], r: Math.max(k * rad, 0.006) };
+  g.userData.reach = { tip: [0, k * (fh - gm), 0], base: [0, k * (gu - gm), 0] };
+  return g;
+}
 const HOLDS = {
   umbrella: (o) => {                              // a closed umbrella: a J handle, the shaft, the furled canopy, a tip
     // ("shaft", "tip": their colours. Silver by default - but a pale shaft is lost on the white guide a sheet is drawn from, and a canopy the
@@ -890,7 +920,9 @@ const HOLDS = {
     g.userData.reach = { tip: [0, L, 0], base: [0, L * 0.12, 0] };  // its far end and where the handle ends: what a swing's trail is drawn between
     return g;
   },
-  sword: (o) => {                                 // a sword as a plain STICK, like the mannequin that holds it (the user): one MAGENTA rod as long as
+  sword: (o) => {
+    if (o.model && PROPS[o.model]) return swordModel(o);           // (its 3D model: props/short-sword.glb, Quaternius CC0)
+                                                  // a sword as a plain STICK, like the mannequin that holds it (the user): one MAGENTA rod as long as
     // the sword ("length", metres: a short sword 0.55, an arming sword 0.9, a greatsword 1.3), the fist round it `grip_len` from its end; the
     // rest is where the blade goes. Magenta: steel grey is lost against the grey figure and the white paper, and no limb is magenta
     const g = new THREE.Group(), u = 1 / (o.size || 1.7), L = (o.length || 0.9) * u, gl = (o.grip_len || 0.15) * u, r = 0.016 * u;
@@ -1213,14 +1245,32 @@ function plainEyes() {
     for (const sd of [-1, 1]) { const c = skin(2, ae, be, 0, 1, sd, hi - lo); if (c !== null) eye(R, ae, be, c, [ae, be, 0]); }
     H.userData.eyes = true; root.updateMatrixWorld(true); return;
   }
-  let b0 = 1e9, b1 = -1e9; for (const p of P) { b0 = Math.min(b0, p[1]); b1 = Math.max(b1, p[1]); }
-  // the eyes 0.42 of the way up from the chin, level with the top of the ear (a child's are under the middle; at the skin all on the head's
-  // middle they sat on the forehead - the user: "marked a little high")
-  const hh = b1 - b0, be = b0 + 0.42 * hh, band = P.filter((p) => Math.abs(p[1] - be) < 0.06 * hh), half = band.reduce((m, p) => Math.max(m, Math.abs(p[2])), 0);
-  const R = 0.055 * hh;
+  // BY THE HEAD'S OWN SHAPE, NOT ITS SKIN WEIGHTS (0.37: the user, "the dwarf's eyes are in an odd place"): how much of the face Tripo's rig
+  // gives the head bone differs by build - the dwarf's face went partly to the neck (its eyes small, sunk under the brow), the old ones' necks to
+  // the head (their eyes too big), the muscular woman's head sat off the bone's line (one eye by the ear). So the crown (the head's top, its own
+  // skin), then every vertex of the figure near it, and in them the NOSE's tip - the face's most forward point below the brow, which every
+  // mannequin has. The eyes a little above the nose (0.29 of the way up to the crown, as the man's sat when the user passed them), their size
+  // by the same length, across about the middle of the face's own width there
+  let cr = -1e9, lo = 1e9; for (const p of P) { cr = Math.max(cr, p[1]); lo = Math.min(lo, p[1]); }
+  const top = P.filter((p) => p[1] > cr - 0.35 * (cr - lo));
+  let t0 = 1e9, t1 = -1e9; for (const p of top) { t0 = Math.min(t0, p[2]); t1 = Math.max(t1, p[2]); }
+  const HW = t1 - t0, mid0 = (t0 + t1) / 2, A = [];                              // the head's width near its top; every vertex in a box about the head
+  root.traverse((o) => {
+    if (!o.isSkinnedMesh) return; const X = o.geometry.attributes.position;
+    for (let i = 0; i < X.count; i++) {
+      v.fromBufferAttribute(X, i); o.applyBoneTransform(i, v); v.applyMatrix4(o.matrixWorld).sub(O);
+      const a = v.dot(f), b = v.dot(u), c = v.dot(r);
+      if (b < cr - 1.6 * HW || b > cr + 0.01 || Math.abs(c - mid0) > 0.9 * HW || Math.abs(a) > 1.2 * HW) continue; A.push([a, b, c]);
+    }
+  });
+  let nose = null; for (const p of A) if (Math.abs(p[2] - mid0) < 0.12 * HW && p[1] < cr - 0.4 * HW && p[1] > cr - 1.05 * HW && (!nose || p[0] > nose[0])) nose = p;
+  if (!nose) { H.userData.eyes = true; return; }
+  const L = cr - nose[1], be = nose[1] + 0.29 * L, band = A.filter((p) => Math.abs(p[1] - be) < 0.04 * L && p[0] > nose[0] - 0.8 * HW);
+  const r0 = band.reduce((m, p) => Math.min(m, p[2]), 1e9), r1 = band.reduce((m, p) => Math.max(m, p[2]), -1e9), mid = (r0 + r1) / 2, half = (r1 - r0) / 2;
+  const R = 0.075 * L, P0 = P; P.length = 0; for (const p of A) P0.push(p);      // (skin() reads P: the depth now from every vertex there)
   for (const sd of [-1, 1]) {
-    const ce = sd * 0.32 * half, a = skin(0, be, ce, 1, 2, 1, hh);
-    if (a !== null) eye(R, a, be, ce, [a - 0.5 * hh, be, 0]);
+    const ce = mid + sd * 0.32 * half, a = skin(0, be, ce, 1, 2, 1, 1.4 * L);
+    if (a !== null) eye(R, a, be, ce, [a - 0.7 * L, be, mid]);
   }
   H.userData.eyes = true; root.updateMatrixWorld(true);
 }

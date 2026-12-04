@@ -552,7 +552,10 @@ no nose, no mouth ... front, right side, back"), cut into views and given to Tri
 its skeleton is found from the mesh and it walks in SpriteCast's animal gait (character.md, Animals).
 `man.glb`, `woman.glb`, `child.glb` the same way ("a featureless sculpted figure of an adult MAN ... COMPLETELY BALD ... a simple blank
 face ... no clothes and no anatomy drawn: a smooth, plain, modest doll-like body", front / side / back in an A-pose), then Tripo's model
-and rig with its walk and standing clip (75 credits each). `isoprop.py`'s standing person is the same three figures, posed.
+and rig with its walk and standing clip (75 credits each). `isoprop.py`'s standing person is the same figures, posed.
+The builds after them (0.37: muscular, heavy, old, tall, idol and curvy men and women, a dwarf, a giant, a chibi, a toddler) the same way,
+with API credits Tripo gave - the build's words in place of the man's, and plain close-fitting shorts of the same grey (a woman a sports
+top too): Tripo turned down a bare muscular figure as against its content policy.
 
 `lizard.glb`: a turnaround of a plain grey lizard ("a featureless sculpted figure ... an egg of a head", front and back only - a side view
 drawn with them disagreed with the front), Tripo's multiview model (20 credits) and its quadruped rig (25 credits). Two stubs under the belly
