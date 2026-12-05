@@ -33,9 +33,10 @@ The same walk can be seen from above in 8 facings for an isometric or top-down g
 | `feet_out`, `body_fix` | standing, the toes no more than so many degrees out (15); what `cut` sets right by itself - true, "feet" or false (see Actions and "Proportions by hand") |
 | `mannequin` | `"dog"` (any animal on four legs, on straight legs under its body), `"lizard"` (legs out to the sides, a long tail), `"man"`, `"woman"`, `"boy"`, `"girl"` (about twelve, between the child and the grown-ups), `"child"` (a little one) - all come with SpriteCast - an animal's `.glb` of your own, or `false`: no walk of this kind - a blob, a cloud, a thing that hops: `sheets` only. **Left out, it is chosen from `what`**: the first of its words that names a man (or "he", "his"), a woman ("she", "her"), a boy or a girl (a lad, a schoolgirl ...), a child (a kid, a toddler, a little girl) or an animal on four legs (a wolf, a boar, a horse ...) or a lizard (a gecko, a newt, a crocodile ... - an animal named wins over "four-legged" or "paws"), and an age moves it - under 10 a child, 10 to 16 a boy or a girl, from 17 a man or a woman ("a girl of about ten": the girl; "a young woman of 15": the girl); `mannequin` prints which word chose it. Words that name none of them (a slime, a ghost) stop `mannequin`: give it |
 | `sword` | a person: `"small"` (a short sword, 0.55 m), `"medium"` (0.9 m) or `"large"` (1.3 m), or `{"size": .., "length": m, "grip_len": m, "hand": "right", "grip": [x, y, z], "stand_grip": [x, y, z], "clear": false}` (an umbrella held as a sword: `"length": 0.75`) - see A sword in the hand |
-| `actions` | a person, side view: `{"downward": {"fbx": "a Mixamo FBX", "frames": 8, "t0": .., "t1": .., "fps": .., "words": "what the move is"}}`; or `"glb": "rig.glb#clip"`, or `"between": [from, to]`; with `"loop"`, `"air"`, `"in_place"`, `"face": "away"`, `"hold": "back"` / `false`, `"trail"`, `"frame_words"` - see Actions on the mannequin |
+| `actions` | a person (from the side, or from above - each facing drawn): `{"downward": {"fbx": "a Mixamo FBX", "frames": 8, "t0": .., "t1": .., "fps": .., "words": "what the move is"}}`; or `"glb": "rig.glb#clip"`, or `"between": [from, to]`; with `"loop"`, `"air"`, `"in_place"`, `"face": "away"`, `"hold": "back"` / `false`, `"trail"`, `"frame_words"` - see Actions on the mannequin |
 | `view` | `"side"` (default: a side-scrolling game, frames facing right) or `"above"`: a game seen from above (`"pitch"` 30°), every facing drawn - see Seen from above |
 | `facings` | with `"view": "above"`: 8 (default), 4 (the diagonals) or `"cardinal"`. `"mirror": true` flips west, north-west and south-west from their pairs instead of drawing them (a figure the same on both sides) |
+| `sit` | a person seen from above: `true` (or charpipe.py's seat options `{"hip", "knee", "arm", "elbow"}`) - the mannequin sitting in every facing, drawn by `sit` for `seat.py` - see Seen from above |
 | `redo_below` | a person: 0.5 *(the user's figure, a rough one)*; **an animal has none - look at it** *(the user)*: its overlap is printed and kept, but antlers, a mane, a tail or a snout are not on the plain fitted dog, by a different amount for every animal. A walk's frame whose outline overlaps the mannequin's less than this is named by `cut` (LOW - look; `walk --again`) and the overlaps are kept in `creature.json`. Lower than a character's 0.75 (charpipe.py: a drawing over its OWN render) because clothes, hair and a cloak are not on the bare mannequin: the guard from the side 0.61-0.75; from above, 64 frames in eight facings 0.54-0.78 - all in the pose, the lowest with the cloak flared out wide behind (0.6 named five of them); as pixel art 0.72-0.86. A walk drawn on another guide than its own (a stag's, the mannequin fitted again after the drawing): 0.33 |
 | `pixel` | the figure's height in sprite pixels (64-192): the walk drawn as PIXEL ART - see Pixel art. `"colours"` (32): the colours of the whole set; `"pixel_words"`: how the pixel art is drawn, in words |
 | `noun` | `"character"` when the sheets are of a person who has no mannequin walk here - the game's own heroine, her standing picture put at `<name>/design.png` with `"mannequin": false`: struck and thrown back, worn out and sitting down, each a sheet |
@@ -107,6 +108,8 @@ character standing as the mannequin stands and of its build. There is no fitting
 so the body must be the nearest to the character (a child for a child: on an adult's legs a child's design would get them). Left out,
 `"mannequin"` is chosen from `what` (*the user: a man on the man, a woman on the woman, a child, a boy or a girl on the child, an animal on
 four legs on the dog*) - the first word in it that says which; check the line `mannequin` prints.
+The shoulders are rendered as the mannequin is modelled (`shoulder_up` 0, `shoulder_wide` 1.0). `"shoulder_up"`, `"shoulder_wide"` and
+`"hip_wide"` in the spec are handed to the mannequin's render (over the girl's own 0.88 / 1.12); a change renders the mannequin again (free).
 
 Measured on two characters (a guard: cloak, buckled jerkin, pouch and keys, boots; a herbalist: braid, bodice, skirt, satchel):
 every frame took the mannequin's pose - leg crossing, arm swing - and kept its details through all 8 frames; cloak and skirt swayed.
@@ -368,6 +371,27 @@ out as the side view's: 0.71 of a standing height a step with the 30° view's sh
 turn allowed for.
 An animal from above: the fitted dog renders in all eight facings with its step measured on its paws (the boar: legs x0.44, body
 x1.76, 110 px of the render a step); none has been drawn from above yet - draw one facing first and look.
+
+### A main character from above: actions in every facing, and seated *(the user: "the protagonist on the mannequin too")*
+What a character over its own 3D model gets from above, on the mannequin - charpipe.py renders the mannequin's actions and its seated
+pose in all eight facings, free, as it renders a character's:
+- **Actions** (`"actions"`, as from the side: `"glb"` - the bundled Quaternius moves -, `"fbx"`, `"between"`, `"hold"`, `"frame_words"`,
+  `"take"`, `"per_sheet"`): `mannequin` lays out `<name>-guide-<facing>-<sheet>.png` for each facing drawn, every facing at one scale with
+  the ground at one point of the cell. `action SPEC <name>` (PAID, ~$0.07 a facing, more for further sheets) draws the design's facing
+  first; each facing's prompt has its walk from that side beside the design (image 3: the back of the clothes and hair as already drawn)
+  and says which way the move begins facing. `--only south-east` draws one facing as a sample. `cut` puts a person's head over the
+  mannequin's (its feet, when the legs stand still), its lowest point on the mannequin's, brings each sheet to the WALK's size (the
+  walk's scale and how much bigger than the bald mannequin it is drawn, kept in `creature.json` "mannequin" - cut the walk first), evens
+  the heads over the move and over the facings -> `out/<name>-<facing>.png` on one cell, `creature.json[name]` (`facings`, `anchor`),
+  and in `character.json` "actions" with the mannequin's 3D shadow under each frame. Not yet from above: `"trail"`, `"still"`, a
+  shot's bullet; pixel art from above is the character's own model.
+- **Seated** (`"sit": true`): `mannequin` also runs `charpipe.py sit` on the mannequin (`mannequin/render/sit-*`, its shadow and height
+  map, `sit.json` with the mannequin's height for seat.py) and lays out `sit-guide-<sheet>.png`, four facings a sheet. After the walk,
+  `sit SPEC` (PAID, ~$0.08 a sheet: two in eight facings, one in four) draws them with the walk beside the design. `cut` puts each on the
+  seated render's canvas (`frames/sit-<facing>.png`), its head over the mannequin's and its feet on its feet, at the walk's size about
+  the seat - the seated mannequin's height plus what the walk's drawing adds to the bald mannequin (hair, a hat) - and writes
+  `out/sit-<facing>.png` and `"sit"` in `character.json` as charpipe.py does. `seat.py PROP.json SPEC.json` then puts it on a chair
+  (reference/sitting.md); a facing flipped by `"mirror"` is its pair's seated view flipped.
 
 ## Pixel art (`"pixel": 96`)
 Recommend the character's own 3D model instead, from the side or from above ([below](#pixel-art-the-characters-own-3d-model)); this runs

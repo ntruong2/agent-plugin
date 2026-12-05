@@ -57,11 +57,11 @@ below and read its reference file before the first step** - this file says what 
 | a standing person in a pose (an NPC) | `isoprop.py`, a `character` spec | spec.md | OpenAI | `draw` |
 | a character that walks in 8 or 4 facings; its run, jump, attack | `charpipe.py` | character.md | OpenAI + Tripo | `turnaround`, `3d`, `draw`, `redraw` |
 | a four-legged animal walking in 8 facings | `charpipe.py`, `"kind": "animal"` | character.md "Animals" | OpenAI + Tripo | the same |
-| a side-scrolling game's hero - many moves, a thing in the hand | `charpipe.py`, `"view": "side"` | character.md | OpenAI + Tripo | the same, 3 sheets a walk |
+| a game's main character - many moves, a thing in the hand, from the side or from above (ask: "The main character" below) | `creature.py` on a mannequin, or `charpipe.py` over its own model | creature.md; character.md | OpenAI (+ Tripo for its own model) | `design`, `walk`, `action`, `sit` |
 | monsters, animals, townspeople with no 3D model each - a side-scrolling game's, or walking in 8 facings seen from above (painted; pixel art: `charpipe.py` + `pixelart.py`) | `creature.py` | creature.md | OpenAI | `design`, `walk`, `sheet` |
 | pixel art of a character; of a prop | `pixelart.py`; `proppixel.py` | pixel.md | OpenAI (Tripo for a prop seen from several sides) | the sheets |
 | an isometric prop that moves (a ghost's arms); see-through; wind; a lamp's light; where it blocks | `proprig.py` + `propanim.py`; spec keys; `propshade.py`, `lightedit.py` | pixel.md | OpenAI for `propanim.py` only | `propanim.py`'s sheets |
-| a character sitting, or put on the user's chair | `charpipe.py sit`, `seat.py` | sitting.md | OpenAI | `sit --draw` |
+| a character sitting, or put on the user's chair | `charpipe.py sit` or `creature.py sit`, `seat.py` | sitting.md | OpenAI | `sit --draw`; `sit` |
 | the ground of a map | `ground.py` | ground.md | - | nothing |
 | hits, splashes, fire round the sprites | `fxpack.py` | pixel.md "Effects from the pack" | - | nothing |
 | a lightning dash (drawn sprites): the body across in an instant, a bolt, afterimages, flashes | `dashfx.py` | creature.md "A lightning dash" | - | nothing |
@@ -103,7 +103,17 @@ point, hold, arms-crossed, walk (one mid-stride picture) - say the pose in the d
 apart, and `render` warns when a pose could not be freed. **Look at every facing yourself before showing them**: the outline check
 cannot see a body turned the wrong way inside a right outline (a back view with the front of the clothes) - redraw that one with
 `draw <spec> --yes --again --only <facing>` (ask first). Shadows are cast from the finished drawing. These are single pictures: an
-animation is `charpipe.py`, or in a side view `creature.py` on the same mannequins.
+animation is `creature.py` on the same mannequins (side view or from above), or `charpipe.py` over the character's own 3D model.
+
+## The main character: on a mannequin or on its own 3D model - ask
+Both make a game's main character. **Offer the mannequin first** and say what each costs:
+- **On a mannequin (`creature.py`, below)** - about $0.6 for the design and a walk in 8 facings (~$0.35 in 4), ~$0.07-0.09 a sheet after; no Tripo.
+  From the side: the walk, actions with a thing in the hand, effects and a shot's bullet, a level-up in other clothes on the same moves
+  (the README's Rain Girl). From above: the walk in 8 or 4 facings, every action drawn in each facing, and the seated views for `seat.py`.
+- **On its own 3D model (`charpipe.py`)** - about $2 and ~75 Tripo credits. Recommend it only for one of these, and say which:
+  pixel art (always its own model - the user's call); a shadow that must follow a big outline sharply (a long skirt, a cloak, big hair:
+  the mannequin's shadow is soft); a game whose other outfits of this character are already 3D models (keep one way - its seats, rides
+  and secondary motion read that model); `"draw": false` (the renders as the frames).
 
 ## A walking character (`charpipe.py`) - [reference/character.md](reference/character.md)
 **Ask first:**
@@ -193,7 +203,7 @@ For what a game needs many of, no 3D model of each is made. A spec with `"style"
   `"grip"` for the walk, `"stand_grip"` for the standing picture, `"clear": false` (reference/creature.md, A sword in the hand).
 - **Another look, the same moves** (a level-up: other armour, another weapon): a second spec, the same mannequin, sword and actions - the same
   guides - with another `"what"` and its first look's design as `"style"`; only the drawings are paid again.
-- **An attack or any Mixamo move** (`"actions": {name: {"fbx": .., "frames", "t0", "t1", "words"}}`, side view): `mannequin` (free) carries
+- **An attack or any Mixamo move** (`"actions": {name: {"fbx": .., "frames", "t0", "t1", "words"}}`): `mannequin` (free) carries
   it onto the mannequin and lays out `<name>-guide.png` - look at it - then `action SPEC <name>` (PAID ~$0.06). The rig then has Mixamo's
   motion: never into a public repository. Also `"glb": "rig.glb#clip"`, `"between": [from, to]` (3 frames), `"air"`, `"in_place"`,
   `"face": "away"`, `"hold": "back"`, `"trail": "water"`. `cut` writes `out/character.json`: `export.py <name>/out` packs it for the engines.
@@ -220,8 +230,13 @@ For what a game needs many of, no 3D model of each is made. A spec with `"style"
   own `"height"`. What stands another way (a spider, a snake, a bird) has no mannequin: its movement is a sheet.
 - `preview` (free) → `out/preview.gif`. Hand over `out/` (`export.py <name>/out` for the engines) and say: show
   the walk's frame for the DISTANCE walked (`step` px a whole step), so the feet do not slide.
-- The game's main character - many actions, a thing in the hand - is still `charpipe.py` with `"view": "side"`: a mannequin gives a
-  walk, not a rig of the character.
+- **Actions seen from above** (`"view": "above"`): `mannequin` renders each in every facing and lays out `<name>-guide-<facing>-*.png`;
+  `action SPEC <name>` (PAID ~$0.07 a facing, the design's facing first - `--only south-east` for a sample) draws each facing with its
+  walk from that side beside it, sized by the walk (cut the walk first) → `out/<name>-<facing>.png`. No `"trail"` or `"still"` from
+  above yet; pixel art from above is its own model.
+- **Seated, from above** (`"sit": true`, a person): `mannequin` renders the mannequin sitting in every facing (`sit-guide-*.png`); after
+  the walk, `sit SPEC` (PAID ~$0.08 a sheet of four facings) → `frames/sit-<facing>.png`, `out/sit-<facing>.png`, `"sit"` in
+  `character.json`; `seat.py PROP.json SPEC.json` puts it on a chair as it does a 3D-model character.
 
 ## Pixel art - [reference/pixel.md](reference/pixel.md)
 Not a filter over the illustrated frames: the 3D renders are pixelized into a guide, the image model redraws the guide as pixel art,
@@ -270,7 +285,7 @@ with strips so the grass hides feet; `terrain`, `puddles`, `grass2d`. Never a re
 ## Sitting (people) - [reference/sitting.md](reference/sitting.md)
 Offer it once a character walks (not in a side view). `charpipe.py sit CHAR.json` (free): the rig seated in its facings, on nothing -
 show the renders. `sit CHAR.json --draw` (two sheets in eight facings, one in four): drawn and finished → `out/sit-<facing>.png` and
-`"sit"` in `character.json`. On one of their props: `seat.py PROP.json CHAR.json --height <m>` (free; ask the character's height) →
+`"sit"` in `character.json`. On a mannequin: `"sit": true` in the creature spec, `creature.py mannequin` (free) then `creature.py sit`. On one of their props: `seat.py PROP.json CHAR.json --height <m>` (free; ask the character's height) →
 `<view>/seat/<char>-<facing>/` with the prop's front piece for that sitter. Show the preview.
 
 ## Into the user's engine

@@ -4,12 +4,12 @@ the chair stands in front of the sitter (an armrest, the seat's front edge, a ta
     python seat.py PROP.json CHAR.json [--view turn-90] [--at X,Y] [--facing south-west] [--height 1.3] [--sink 0.03]
 
 PROP.json  a prop finished with isoprop.py (its folder has sprite.png, render.json and render-height.png - re-run `render` if not)
-CHAR.json  a character with its seated views drawn (charpipe.py sit --draw)
+CHAR.json  a character with its seated views drawn (charpipe.py sit --draw), or one drawn on a mannequin seen from above (creature.py sit)
 --view     which view of a prop with several (turn-<deg>, or a facing name for a character prop)
 --at       where on the footprint the sitter's seat point goes, in metres from the footprint's corner (default: its middle); X,Y,Z also
            gives the seat's height (a model's seat hidden behind its back in this view)
 --facing   which way the sitter faces (default: the way the seat opens - the side away from the highest part, the backrest)
---height   the character's standing height in metres (default: the spec's "height_m", else 1.7)
+--height   the character's standing height in metres (default: the spec's "height_m", else the mannequin's, else 1.7)
 --sink     how far into a soft cushion they sink, metres (default 0.03)
 
 → <the prop's view folder>/seat/<character>-<facing>/: front.png (the prop's own picture where it stands in front of them - draw it over
@@ -100,10 +100,14 @@ def run(prop_spec, char_spec, view=None, at=None, facing=None, height=None, sink
     else: axis = None
     # the sitter
     cs = Path(char_spec).resolve(); C = json.loads(cs.read_text()); cd = cs.parent / C['name']
-    seats = json.loads((cd / 'render/sit.json').read_text()); info = seats.get('_', {'px': 512, 'view_h': 1.25})
-    if not (cd / f'frames/sit-{facing}.png').exists(): sys.exit(f'seat: {cd} has no drawn seated view {facing} - charpipe.py sit --draw first')
-    if not (cd / f'render/sit-{facing}-h.png').exists(): sys.exit('seat: re-run `charpipe.py sit` (free) for the heights of the seated views')
-    H = height or C.get('height_m') or 1.7
+    # (a character drawn on a mannequin - creature.py: the mannequin's renders under mannequin/render, its seated frames in frames/ as charpipe.py's)
+    rd = cd / 'render' if (cd / 'render/sit.json').exists() or not (cd / 'mannequin/render/sit.json').exists() else cd / 'mannequin/render'
+    how = ('charpipe.py sit --draw', 'charpipe.py sit') if rd.name == 'render' and rd.parent == cd else ('creature.py sit', 'creature.py mannequin')
+    if not (rd / 'sit.json').exists(): sys.exit(f'seat: {cd} has no seated renders - `{how[1]}` (free) first')
+    seats = json.loads((rd / 'sit.json').read_text()); info = seats.get('_', {'px': 512, 'view_h': 1.25})
+    if not (cd / f'frames/sit-{facing}.png').exists(): sys.exit(f'seat: {cd} has no drawn seated view {facing} - {how[0]} first')
+    if not (rd / f'sit-{facing}-h.png').exists(): sys.exit(f'seat: re-run `{how[1]}` (free) for the heights of the seated views')
+    H = height or C.get('height_m') or info.get('height_m') or 1.7
     # the knees at the seat's front edge, the shins hanging past it (in the middle a short sitter's shins went into the cushion; on a deep
     # seat a child sits forward, as children do), the hips never into the backrest
     if not at and axis is not None and seats[facing].get('knee'):
@@ -114,7 +118,7 @@ def run(prop_spec, char_spec, view=None, at=None, facing=None, height=None, sink
         t_ = max(back_t + 0.12, front_t - seats[facing]['knee'] * H + 0.09)        # (the knees past it: the boots' backs clear the front)
         x, y = step(t_); zs = surface(x, y) or zs
     k = s / (info['px'] / (info['view_h'] * H))                                          # sitter's render px → the prop's render px
-    fr = Image.open(cd / f'frames/sit-{facing}.png').convert('RGBA'); zb, mb = heights(cd / f'render/sit-{facing}-h.png', info['view_h'])
+    fr = Image.open(cd / f'frames/sit-{facing}.png').convert('RGBA'); zb, mb = heights(rd / f'sit-{facing}-h.png', info['view_h'])
     size = (round(fr.width * k), round(fr.height * k))
     fr = fr.resize(size, Image.LANCZOS)
     zb = Image.fromarray(np.nan_to_num(zb, nan=0).astype(np.float32)).resize(size, Image.NEAREST); mb = Image.fromarray(mb).resize(size, Image.NEAREST)
@@ -148,6 +152,14 @@ def run(prop_spec, char_spec, view=None, at=None, facing=None, height=None, sink
         sz = ndimage.sum(front, lab, range(1, n + 1)); front = np.isin(lab, 1 + np.nonzero(sz >= max(60, 0.002 * body_a.sum()))[0])
     front = ndimage.binary_fill_holes(front)
     front = ndimage.binary_dilation(front, iterations=2) & chair_a                          # (a little over the sitter's edge: no seam)
+    # NO SCRAPS OF THE SITTER LEFT SHOWING over the chair: a cloak drawn past the 3D outline takes the nearest 3D pixel's height, and between the
+    # pieces of the front some of it stayed in front of the armrest - green scraps on the leather (a guard drawn on a mannequin). A piece of the
+    # sitter shown that does not touch the rest of it, lying on the chair, is the chair's
+    vis = body_a & ~front; lab, n = ndimage.label(vis)
+    if n > 1:
+        sz = ndimage.sum(vis, lab, range(1, n + 1)); main = 1 + int(np.argmax(sz))
+        scraps = (lab > 0) & (lab != main) & np.isin(lab, 1 + np.nonzero(sz < 0.05 * sz.max())[0]) & chair_a
+        front |= scraps
     # out: the front piece on the sprite's own canvas, where to draw the sitter, a preview
     x0, y0 = int(round(off[0])) - L, int(round(off[1])) - T
     fm = front[y0:y0 + sa.shape[0], x0:x0 + sa.shape[1]]

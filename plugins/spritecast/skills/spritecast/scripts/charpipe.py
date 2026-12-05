@@ -1005,6 +1005,7 @@ def sit_render(s, d):
         pg.wait_for_function('window.ready === true', timeout=30000); SIDE and SIDE_TURN and pg.evaluate('(o) => window.setFacing(o)', {'east': 90 - SIDE_TURN, 'west': SIDE_TURN - 90}); pg.evaluate('(f) => window.setFloor(f)', bool(s.get('floor'))); pg.evaluate('(w) => window.setHips(w)', float(s.get('hip_wide', 1))); pg.evaluate('([d, w]) => window.setFeetOut(d, w)', [s.get('feet_out'), [s['walk']['clip']]]); pg.evaluate('(r) => window.setRes(r)', CL.PX)
         if s.get('sun_disc'): pg.evaluate('(d) => window.setSunDisc(d)', float(s['sun_disc']))          # (sitting under the same sun as the walk)
         pg.evaluate('([u, p, l]) => window.load(u, p, l)', ['http://spritecast.local/asset/rig.glb', s['pitch'], s['light']])
+        if s.get('mannequin'): pg.evaluate('window.setPlain()')          # (a mannequin - creature.py's "sit": its limbs' colours and its eyes, as its walk has them)
         for dr in DIRS:
             save(pg.evaluate('(a) => window.sitFrames(...a)', [dr, s['head_up'], s['shoulder_up'], s['shoulder_wide'], o, True]), d / f'render/sit-{dr}.png')
             save(pg.evaluate('window.shadowShots')[0], d / f'render/sit-{dr}-s.png'); save(pg.evaluate('window.heightShot'), d / f'render/sit-{dr}-h.png')

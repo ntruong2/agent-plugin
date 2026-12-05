@@ -62,7 +62,7 @@ Three OKs: `turnaround`, `3d` (= `model` + `rig` + `render`), `draw` (then `fini
 | `head_up` | degrees the head is raised in the renders (24) |
 | `white_shoes` | true for white (or very light) shoes: small holes inside the outline round the feet are filled after the AI cut-out (a lace or a sole the segmenter left out). Off otherwise - a heel's straps or a boot's laces have real gaps |
 | `shoulder_up` | degrees each collar bone is turned up in the renders (15): squares the shoulders Tripo's rig slopes - see below; 16 for a broad-shouldered man, 0 to leave them |
-| `shoulder_wide` | how far out the collar and arm bones are set (1.05; 1.1 for a man); small on its own |
+| `shoulder_wide` | how far out the collar and arm bones are set (1.05; 1.1 for a man); small on its own. A mannequin (`creature.py`) is rendered with 0 and 1.0 instead |
 | `hip_wide` | how far out the thigh bones are set (1: as modelled) - the girl mannequin is the boy's with 1.12 and `shoulder_wide` 0.88 |
 | `pitch` | camera degrees down (30 = 2:1 isometric) |
 | `frames` | walk frames (8) |

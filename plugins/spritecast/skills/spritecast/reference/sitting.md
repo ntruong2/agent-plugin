@@ -8,6 +8,10 @@ Needs the character's walk drawn first (its rig and drawings are what the seated
 | `charpipe.py sit CHAR.json` | the rig bent into sitting - thighs level, knees bent, hands on the thighs - in 8 facings, each with its 3D shadow and a height map (`render/sit-<facing>.png`, `-s.png`, `-h.png`, `render/sit.json`), on nothing: the game's own chair goes under them | free |
 | `charpipe.py sit CHAR.json --draw [--yes]` | two sheets of 4 drawn like the standing views, then finished: `out/sit-<facing>.png` (a box of their own), `"sit"` in `out/character.json` | ~$0.22 |
 
+**On a mannequin seen from above** (`creature.py`, `"sit": true` in the spec): `mannequin` renders it (free), `sit SPEC` draws it (~$0.08 a
+sheet of four facings) - the same `frames/sit-*`, `out/sit-*` and `"sit"`; the renders under `<name>/mannequin/render/`, which seat.py
+reads (reference/creature.md "A main character from above").
+
 `"sit"` in `character.json`: `frame` ([w, h]) and per facing `file`, `seat` (the point to put on the chair's seat, a fraction of the
 frame, like `anchor`), `seat_height` (in the figure's heights) and `shadow` (`file`, `offset` from the frame's top-left). Use the facing
 the chair faces. `"sit": {"hip", "knee", "arm", "elbow"}` in the spec changes the pose (degrees; defaults 88, 88, 10, 50).
