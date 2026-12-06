@@ -500,13 +500,91 @@ def head_scale(ref, img, neck):
     return best[1]
 
 
-def rescale_head(img, c, neck, band=0.06, order=3):
+FACE_MODEL = os.path.join(os.path.expanduser('~'), '.cache', 'spritecast', 'models', 'face_landmarker.task')          # (facecheck.py's)
+FACE_URL = 'https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task'
+_FACE = None
+NECK_BELOW_CHIN = 0.01          # the neck line this share of the figure's height under the chin: the jaw wholly in the head
+
+
+def _face():
+    """MediaPipe's Face Landmarker, or False when this Python has no mediapipe (it is optional: `pip install mediapipe`, Python 3.9-3.12) - said once"""
+    global _FACE
+    if _FACE is None:
+        try:
+            import mediapipe as mp
+            from mediapipe.tasks.python import vision, BaseOptions
+            if not os.path.exists(FACE_MODEL):
+                import urllib.request
+                os.makedirs(os.path.dirname(FACE_MODEL), exist_ok=True); print('  fetching the face model (3.7 MB) ...', flush=True); urllib.request.urlretrieve(FACE_URL, FACE_MODEL)
+            _FACE = (mp, vision.FaceLandmarker.create_from_options(vision.FaceLandmarkerOptions(
+                base_options=BaseOptions(model_asset_path=FACE_MODEL), num_faces=1, min_face_detection_confidence=0.2, min_face_presence_confidence=0.2)))
+        except Exception as e:          # (no mediapipe, no network for the model: the neck as before)
+            _FACE = False
+            print(f'NOTE: no face landmarks ({type(e).__name__}) - a head is scaled about a neck measured from its crown, which a hat or bunny ears '
+                  'can push up into the face. `pip install mediapipe` (Python 3.9-3.12) puts the neck under the chin.')
+    return _FACE
+
+
+def chin_row(img):
+    """the row of the chin (MediaPipe's landmark 152) in a figure's picture, or None (no face seen: a back, often a profile - or no mediapipe).
+    The head's top 30 % cut out and made 640 px tall on white for the model, as facecheck.py does"""
+    f = _face()
+    if not f: return None
+    mp, det = f; a = np.asarray(img.convert('RGBA')); al = a[..., 3] > 100; ys = np.nonzero(al.any(1))[0]
+    if len(ys) < 10: return None
+    top, sole = ys[0], ys[-1]; hb = max(8, int(0.30 * (sole - top))); xs = np.nonzero(al[top:top + hb].any(0))[0]
+    box = (max(0, xs[0] - 20), max(0, top - 20), min(img.width, xs[-1] + 20), top + hb)
+    c = img.convert('RGBA').crop(box); k = 640 / c.height; c = c.resize((max(1, round(c.width * k)), 640), Image.LANCZOS)
+    bg = Image.new('RGB', c.size, (255, 255, 255)); bg.paste(c, (0, 0), c)
+    r = det.detect(mp.Image(image_format=mp.ImageFormat.SRGB, data=np.asarray(bg)))
+    if not r.face_landmarks: return None
+    y = box[1] + r.face_landmarks[0][152].y * bg.height / k
+    return float(y) if top < y < top + hb else None
+
+
+def neck_row(img, neck, chin=None, th=None):
+    """THE NECK LINE a head is scaled about: under the chin found in the picture (chin_row); with none found, `chin` - this facing's soles-to-chin
+    height over the figure's crown-to-soles (measured in its other frames or facings: chin_share) - under that; else as before, `neck` of the figure's
+    height under its crown (_figure). Measured from the crown alone it sat in the face where a hat or bunny ears stand up: the user's "Chad" jaw -
+    the face above the line grown, the jaw under it only widened"""
+    a = np.asarray(img.convert('RGBA')); t, H = th or _figure(a.astype(float)); y = chin_row(img)
+    if y is not None: return y + NECK_BELOW_CHIN * H
+    if chin:
+        ys = np.nonzero((a[..., 3] > 100).any(1))[0]; return ys[-1] - chin * H + NECK_BELOW_CHIN * H
+    return t + neck * H
+
+
+def chin_share(frames):
+    """soles-to-chin over crown-to-soles, the median over the frames a face is found in, or None"""
+    v = []
+    for f in frames:
+        y = chin_row(f)
+        if y is None: continue
+        a = np.asarray(f.convert('RGBA')).astype(float); t, H = _figure(a); ys = np.nonzero((a[..., 3] > 100).any(1))[0]; v.append((ys[-1] - y) / max(1, H))
+    return float(np.median(v)) if v else None
+
+
+def chin_shares(by_facing):
+    """{facing: chin_share} for every facing given ({facing: [frames]}): one with no face seen takes its mirror's, else the side's (east and west),
+    else the median of all - a back's chin is as high off the ground as a front's"""
+    r = {x: chin_share(fs) for x, fs in by_facing.items()}; got = {x: v for x, v in r.items() if v}
+    if not got: return {}
+    pair = {'west': 'east', 'east': 'west', 'north-west': 'north-east', 'north-east': 'north-west', 'south-west': 'south-east', 'south-east': 'south-west'}
+    side = [got[x] for x in ('east', 'west') if x in got]; allv = float(np.median(list(got.values())))
+    for x in r:
+        if not r[x]: r[x] = got.get(pair.get(x)) or (float(np.median(side)) if side and x != 'north' and x != 'south' else allv)
+    return r
+
+
+def rescale_head(img, c, neck, band=0.06, order=3, neck_y=None, chin=None):
     """the HEAD above the neck scaled by c about the neck's middle, tapering to 1 through the shoulders (no seam) - and to 1 beside it: only
     the head's columns (and a little round them) are scaled, so a sword held up beside the head stays straight (scaled with all above the
-    neck, its blade was pushed aside at the neck's height and came out bent - the user: "the grander knight's sword is bent")"""
+    neck, its blade was pushed aside at the neck's height and came out bent - the user: "the grander knight's sword is bent"). The neck: under
+    the chin (neck_row: face landmarks; `chin`, the facing's soles-to-chin share, where no face is seen), or `neck_y` given (a row); `neck`
+    of the height under the crown only with neither"""
     a = np.array(img).astype(float)
     m_ = a.copy(); w_ = max(3, round(0.035 * a.shape[0])); m_[~ndimage.binary_opening(a[..., 3] > 128, structure=np.ones((w_, w_))), 3] = 0
-    t, H = _figure(m_); yn = t + neck * H; bh = band * H; rows = np.arange(a.shape[0]).astype(float)          # (measured without the thin: a blade's tip is not the head's top)
+    t, H = _figure(m_); yn = float(neck_y) if neck_y is not None else neck_row(img, neck, chin, (t, H)); bh = band * H; rows = np.arange(a.shape[0]).astype(float)          # (measured without the thin: a blade's tip is not the head's top)
     hb = a[int(t):int(yn), :, 3] > 100
     # the head's columns: thin things (a blade, a strand) taken off by an opening as wide as 4 % of the figure, the widest piece kept
     op = ndimage.binary_opening(hb, structure=np.ones((1, max(3, int(0.04 * H)))))
@@ -567,15 +645,15 @@ def sheet_scales(scales, own=(), n=4):
     return out
 
 
-def steady(frames, neck=0.16):
+def steady(frames, neck=0.16, chin=None):
     """a walk's heads to one size (each frame drawn on its own comes out a few % bigger or smaller): measured twice on quick previews,
     each frame rescaled once, sharply. → (frames, scales applied)"""
     total = [1.0] * len(frames); work = list(frames)
     for _ in range(2):
         ss = [1.0] + [head_scale(work[0], f, neck) for f in work[1:]]; med = float(np.median(ss))
         for i, s in enumerate(ss): total[i] *= med / s
-        work = [rescale_head(f, c, neck, order=1) if abs(c - 1) >= 0.004 else f for f, c in zip(frames, total)]
-    return [rescale_head(f, c, neck) if abs(c - 1) >= 0.004 else f for f, c in zip(frames, total)], total
+        work = [rescale_head(f, c, neck, order=1, chin=chin) if abs(c - 1) >= 0.004 else f for f, c in zip(frames, total)]
+    return [rescale_head(f, c, neck, chin=chin) if abs(c - 1) >= 0.004 else f for f, c in zip(frames, total)], total
 
 
 def clear_white(im, ren=None, min_area=None):
@@ -607,14 +685,26 @@ def clear_white(im, ren=None, min_area=None):
 
 
 def defringe(im, band=None, inner=None):
-    """the white halo round dark outlines (hair): edge pixels unmixed against the colour a few px inside"""
+    """the white halo round dark outlines (hair): edge pixels unmixed against the colour a few px inside - only where that colour is a dark grey or black, and never so as to open a hole inside the figure"""
     band, inner = band or round(3 * PX), inner or round(4 * PX)
     a = np.array(im.convert('RGBA')).astype(float); al = a[..., 3]; solid = al > 127
     d = ndimage.distance_transform_edt(solid); _, (iy, ix) = ndimage.distance_transform_edt(~(d >= inner), return_indices=True)
     F = a[iy, ix, :3]; lum = lambda c: c[..., 0] * 0.299 + c[..., 1] * 0.587 + c[..., 2] * 0.114
     Lp, Lf = lum(a[..., :3]), lum(F); k = np.clip((255 - Lp) / np.maximum(255 - Lf, 1), 0, 1)
     pred = k[..., None] * F + (1 - k[..., None]) * 255; resid = np.abs(pred - a[..., :3]).max(2)
-    use = solid & (d <= band) & (Lf < 150) & (Lp > Lf + 6) & (resid < 16)
+    # only round a dark, colourless inside (hair, a black outline, a boot): white fur or lace on a coloured part (a red velvet bunny ear's white
+    # plush rim, 3-6 px at the frame's size) mixed with that colour looked like the halo and was made see-through - the user: "토끼귀는 아직 좀 잘려있네"
+    grey = (F.max(2) - F.min(2)) < 60
+    use = solid & (d <= band) & (Lf < 150) & grey & (Lp > Lf + 6) & (resid < 16)
+    # a halo is on the outline: pale skin a few px in from it next to a dark eyelash (a profile's eye by the bridge of the nose, at 1024 px
+    # the band is 6 px) was taken for one and cut a hole by the eye - the user: "눈 근처도 잘라낸건가?". Where unmixing would open a hole
+    # inside the figure in a warm colour (skin: red over blue by 22 or more on average - paper showing between strands of hair is greyer, and
+    # stays cut), that hole and the 2 px round it stay as drawn
+    G = solid & ~(use & (al * k <= 127)); hole = ndimage.binary_fill_holes(G) & solid & ~G
+    if hole.any():
+        lab, n = ndimage.label(hole); warm = ndimage.mean(a[..., 0] - a[..., 2], lab, range(1, n + 1))
+        keep = np.isin(lab, 1 + np.nonzero(np.asarray(warm) >= 22)[0])
+        if keep.any(): use &= ~ndimage.binary_dilation(keep, np.ones((3, 3), bool), iterations=2)
     a[..., 3] = np.where(use, al * k, al); a[..., :3] = np.where(use[..., None], F, a[..., :3])
     return Image.fromarray(a.clip(0, 255).astype(np.uint8))
 

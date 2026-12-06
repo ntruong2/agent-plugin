@@ -3,12 +3,14 @@ leaned (a parallelogram); a polygon made smaller or bigger about its middle; red
 head); and, apart from the shape, white left over erased - a magic click on it, or a polygon. The rest is left as it is and joined to it: a box made shorter brings everything over it down with it, the feet staying where they
 stood; a box narrowed eases back to the rest's width at its edges; a polygon's change fades out round it.
 
-    python bodyedit.py MON.json [--port 8798] [--no-open]      a page on 127.0.0.1: each action's frames (creature.py's out/<name>.png),
+    python bodyedit.py MON.json [--port 8798] [--no-open]      a page on 127.0.0.1: each action's frames (creature.py's out/<name>.png;
+                                                                 seen from above each facing's walk and its standing picture, idle-<facing>),
                                                                  every change shown at once; beside the frame, any move's frame on the same
                                                                  ground; the two moves played one into the other, close up; every move as
                                                                  they join; how far each carries the character across (out/moves.json)
 
-Nothing drawn is lost: the cut strip is kept (out/<name>-cut.png) and the changes are a list (out/<name>-edits.json), laid on it again each time -
+A change of shape made on a facing's walk for every frame is laid on that facing's standing picture too (creature.py's export, which a save
+runs; "idle": false on the change keeps it off). Nothing drawn is lost: the cut strip is kept (out/<name>-cut.png) and the changes are a list (out/<name>-edits.json), laid on it again each time -
 `creature.py cut` lays them on its new cut too. Undo takes the last one off.
 
 The page is on THIS machine (127.0.0.1): from another computer, forward the port (ssh -L 8798:127.0.0.1:8798 ...)."""
@@ -89,7 +91,17 @@ def apply_scale(fr, op, ax, ay):
     return Image.fromarray(np.clip(out, 0, 255).astype(np.uint8))
 
 
+def apply_head(fr, op):
+    """THE HEAD made `head` times as big about its neck line `neck_y` (a row of the frame), tapering to 1 over `band` x 0.06 of the figure's
+    height under it - charlib.rescale_head, as charpipe.py's head_fit; written by headedit.py for a character drawn on the mannequin"""
+    import charlib as CL
+    c = float(op.get('head', 1))
+    if abs(c - 1) < 1e-3: return fr
+    return CL.rescale_head(fr, c, 0.16, band=0.06 * float(op.get('band', 1)), neck_y=float(op['neck_y']) if op.get('neck_y') is not None else None)
+
+
 def apply_op(fr, op, ay, arms=None, ax=None):
+    if op.get('head'): return apply_head(fr, op)
     if op.get('scale'): return apply_scale(fr, op, fr.width / 2 if ax is None else ax, ay)
     if op.get('erase'): return apply_erase(fr, op)
     if op.get('poly'): return apply_poly(fr, op)
@@ -241,8 +253,8 @@ def shift_op(op, dy, dx=0):
     """a change moved down by dy px - every y it has: a box's rows, a polygon's corners, an eraser's stroke, a magic click, protect boxes
     (an erasing change has no rows of its own: reading them stopped the page loading)"""
     o = dict(op)
-    for k in ('y0', 'y1', 'y'):
-        if k in o: o[k] = o[k] + dy
+    for k in ('y0', 'y1', 'y', 'neck_y', 'found'):
+        if k in o and o[k] is not None: o[k] = o[k] + dy
     for k in ('x0', 'x1', 'x'):          # (and right by dx: more room at the sides)
         if k in o: o[k] = o[k] + dx
     for k in ('poly', 'pts'):
@@ -259,7 +271,7 @@ def save_ops(d, name, ops):
 def scaled_op(op, k):
     """an edit's points and lengths, in px of a strip `k` times as big (out/<move>-hi.png)"""
     q = dict(op)
-    for key in ('y0', 'y1', 'x0', 'x1', 'x', 'y', 'r', 'feather'):
+    for key in ('y0', 'y1', 'x0', 'x1', 'x', 'y', 'r', 'feather', 'neck_y', 'found', 'all', 'dy'):
         if q.get(key) is not None and not isinstance(q[key], str): q[key] = q[key] * k
     for key in ('poly', 'pts'):
         if q.get(key): q[key] = [[x_ * k, y_ * k] for x_, y_ in q[key]]

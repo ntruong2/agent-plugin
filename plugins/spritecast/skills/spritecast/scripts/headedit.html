@@ -1,0 +1,188 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Head Size</title>
+<style>
+:root { --bg: #f4f2ee; --panel: #ffffff; --ink: #222; --muted: #777; --line: #d8d3ca; --accent: #2f6fd6; --neck: #e0285a; --stage: #eef3e6; }
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) { --bg: #1d1d1f; --panel: #2a2a2d; --ink: #eee; --muted: #9a9a9a; --line: #444; --accent: #6ea1ff; --neck: #ff5c84; --stage: #2f352a; } }
+:root[data-theme="dark"] { --bg: #1d1d1f; --panel: #2a2a2d; --ink: #eee; --muted: #9a9a9a; --line: #444; --accent: #6ea1ff; --neck: #ff5c84; --stage: #2f352a; }
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--ink); font: 14px/1.4 system-ui, sans-serif; }
+header { padding: 10px 16px; border-bottom: 1px solid var(--line); display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+h1 { font-size: 16px; margin: 0 8px 0 0; }
+button { font: inherit; min-height: 34px; padding: 0 12px; border-radius: 6px; border: 1px solid var(--line); background: var(--panel); color: var(--ink); cursor: pointer; }
+button[aria-pressed="true"] { background: var(--accent); border-color: var(--accent); color: #fff; }
+button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+button:focus-visible, input:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.dot { display: inline-block; width: 7px; height: 7px; border-radius: 50%; background: var(--line); margin-right: 5px; vertical-align: middle; }
+.dot.set { background: #2e9d5b; }
+main { display: grid; grid-template-columns: minmax(0, 1fr) 300px; gap: 16px; padding: 16px; }
+@media (max-width: 860px) { main { grid-template-columns: 1fr; } }
+.panel { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 12px; }
+#stage { width: 100%; height: min(60vh, 520px); display: block; background: var(--stage); border-radius: 6px; }
+#strip { display: flex; gap: 6px; overflow-x: auto; margin-top: 10px; padding-bottom: 4px; }
+#strip figure { margin: 0; flex: 0 0 auto; text-align: center; font-size: 12px; color: var(--muted); }
+#strip canvas { display: block; background: var(--stage); border-radius: 4px; cursor: ns-resize; touch-action: none; }
+#strip figure.sel canvas { outline: 2px solid var(--accent); }
+label { display: block; margin: 10px 0 2px; }
+label output { float: right; font-variant-numeric: tabular-nums; font-weight: 600; }
+input[type=range] { width: 100%; accent-color: var(--accent); }
+.hint { color: var(--muted); font-size: 12px; margin: 6px 0; }
+#msg { color: var(--muted); font-size: 13px; white-space: pre-wrap; min-height: 18px; }
+.row { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 10px; }
+</style></head><body>
+<header>
+  <h1>Head size · <span id="name"></span></h1>
+  <div id="facings" class="row" style="margin:0"></div>
+  <span style="flex:1"></span>
+  <button id="save" class="primary" type="button">Save &amp; pack</button>
+</header>
+<main>
+  <section class="panel">
+    <canvas id="stage" aria-label="the walk playing with the heads as set, the standing view and the reference beside"></canvas>
+    <div id="strip" aria-label="the standing view and each walk frame with its neck line - drag a line to move that frame's neck"></div>
+    <p class="hint">The dashed line is the neck each head is scaled about: under the chin found in the frame (or, with no face, at the facing's chin height). Drag a frame's line to move only that frame's neck.</p>
+  </section>
+  <aside class="panel">
+    <label>Walk head <output id="wOut"></output><input id="w" type="range" min="0.7" max="1.4" step="0.01"></label>
+    <label>Standing head <output id="sOut"></output><input id="s" type="range" min="0.7" max="1.4" step="0.01"></label>
+    <label><input id="link" type="checkbox" checked> move both together</label>
+    <label>Neck line, every walk frame <output id="aOut"></output><input id="a" type="range" min="-60" max="60" step="1"></label>
+    <label>Taper under the neck <output id="bOut"></output><input id="b" type="range" min="0.3" max="3" step="0.1"></label>
+    <div class="row"><button id="resetN" type="button">Necks as found</button><button id="reset" type="button">Facing as drawn</button></div>
+    <label><input id="play" type="checkbox" checked> play the walk</label>
+    <label><input id="lines" type="checkbox" checked> show neck lines</label>
+    <p class="hint" id="saveHint">px are the frames' own (the size `finish` works at). Save writes "head_fit" and "neck_offsets" into the spec and runs `charpipe.py headfit` (free).</p>
+    <div id="msg" role="status"></div>
+  </aside>
+</main>
+<script>
+const $ = (id) => document.getElementById(id);
+let ST = null, REF = null, F = null, facing = null, sel = -1, tick = 0;
+const fit = {}, off = {}, imgs = {}, cache = {};
+const vals = (x) => { fit[x] = fit[x] || { walk: 1, idle: 1 }; off[x] = off[x] || { all: 0, walk: [], idle: 0, band: 1 }; return [fit[x], off[x]]; };
+function img(src) { if (!imgs[src]) { const i = new Image(); i.onload = drawAll; i.src = 'data:image/png;base64,' + src; imgs[src] = i; } return imgs[src]; }
+function pix(i) { if (!i._d) { const c = document.createElement('canvas'); c.width = i.naturalWidth; c.height = i.naturalHeight; const x = c.getContext('2d'); x.drawImage(i, 0, 0); i._d = x.getImageData(0, 0, c.width, c.height); } return i._d; }
+// a frame's offset (frame px) -> its neck in the page's px
+function neckPx(fr) { const [, o] = vals(facing); const q = F.q; if (fr.kind === 'idle') return fr.yn + o.idle * q; return fr.yn + (o.all + (o.walk[fr.frame] || 0)) * q; }
+function factor(fr) { const [f] = vals(facing); return fr.kind === 'idle' ? f.idle : f.walk; }
+// charlib.rescale_head: above the neck all scaled about it, under it the width easing back to 1 over the taper; only the head's columns
+// (and a margin of 5 % of the height round them) take it. Every pixel read back from where it comes from, bilinear, premultiplied
+function scaled(fr) {
+  const c = factor(fr), yn = neckPx(fr), bh = Math.max(1, 0.06 * fr.H * vals(facing)[1].band), key = [fr.key, c.toFixed(3), yn.toFixed(1), bh.toFixed(1)].join('|');
+  const im = img(fr.img); if (!im.complete || !im.naturalWidth) return null;
+  if (Math.abs(c - 1) < 1e-3) return im;
+  if (cache[key]) return cache[key];
+  const S = pix(im), W = S.width, H = S.height, src = S.data, cv = document.createElement('canvas'); cv.width = W; cv.height = H;
+  const ctx = cv.getContext('2d'), out = ctx.createImageData(W, H), dst = out.data, m = 0.05 * fr.H, colC = new Float32Array(W);
+  for (let x = 0; x < W; x++) { const dx = Math.max(0, fr.c0 - m - x, x - fr.c1 - m); colC[x] = 1 + (c - 1) * Math.min(1, Math.max(0, 1 - dx / m)); }
+  for (let y = 0; y < H; y++) {
+    const fy = y <= yn ? 1 : y >= yn + bh ? 0 : 1 - (y - yn) / bh;
+    for (let x = 0; x < W; x++) {
+      const C = 1 + (colC[x] - 1) * fy, sy = y <= yn ? yn + (y - yn) / C : y, sx = fr.xc + (x - fr.xc) / C;
+      if (sy < 0 || sy > H - 1 || sx < 0 || sx > W - 1) continue;
+      const y0 = Math.floor(sy), ty = sy - y0, y1 = Math.min(H - 1, y0 + 1), x0 = Math.floor(sx), tx = sx - x0, x1 = Math.min(W - 1, x0 + 1), o = (y * W + x) * 4;
+      const i00 = (y0 * W + x0) * 4, i01 = (y0 * W + x1) * 4, i10 = (y1 * W + x0) * 4, i11 = (y1 * W + x1) * 4;
+      const w00 = (1 - tx) * (1 - ty) * src[i00 + 3], w01 = tx * (1 - ty) * src[i01 + 3], w10 = (1 - tx) * ty * src[i10 + 3], w11 = tx * ty * src[i11 + 3], wa = w00 + w01 + w10 + w11;
+      if (wa <= 0) continue;
+      for (let ch = 0; ch < 3; ch++) dst[o + ch] = (src[i00 + ch] * w00 + src[i01 + ch] * w01 + src[i10 + ch] * w10 + src[i11 + ch] * w11) / wa;
+      dst[o + 3] = wa;
+    }
+  }
+  ctx.putImageData(out, 0, 0);
+  for (const k in cache) if (k.startsWith(fr.key + '|')) delete cache[k];
+  return (cache[key] = cv);
+}
+function line(ctx, x0, x1, y) { ctx.save(); ctx.strokeStyle = getComputedStyle(document.body).getPropertyValue('--neck'); ctx.setLineDash([5, 4]); ctx.lineWidth = 1.5; ctx.beginPath(); ctx.moveTo(x0, y); ctx.lineTo(x1, y); ctx.stroke(); ctx.restore(); }
+function drawStrip() {
+  if (!F) return;
+  for (const fig of $('strip').children) {
+    const fr = F.frames[+fig.dataset.i], cv = fig.querySelector('canvas'), k = 260 / fr.h;
+    cv.width = Math.round(fr.w * k); cv.height = 260; const ctx = cv.getContext('2d'); ctx.clearRect(0, 0, cv.width, cv.height);
+    const p = scaled(fr); if (p) ctx.drawImage(p, 0, 0, cv.width, cv.height);
+    if ($('lines').checked) line(ctx, 0, cv.width, neckPx(fr) * k);
+    fig.classList.toggle('sel', +fig.dataset.i === sel);
+  }
+}
+function drawStage() {
+  const cv = $('stage'), r = cv.getBoundingClientRect(), dpr = window.devicePixelRatio || 1; if (!F || !r.width) return;
+  cv.width = Math.round(r.width * dpr); cv.height = Math.round(r.height * dpr); const ctx = cv.getContext('2d'); ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  ctx.clearRect(0, 0, r.width, r.height); ctx.imageSmoothingQuality = 'high';
+  const walk = F.frames.filter((f) => f.kind === 'walk'), idle = F.frames.find((f) => f.kind === 'idle');
+  const fr0 = idle || walk[0]; const k = (r.height - 24) / fr0.h, base = r.height - 10;          // (the box's bottom on one line: the feet)
+  const cols = []; if (REF && REF.facings[facing]) cols.push('ref'); if (idle) cols.push('idle'); if (walk.length) cols.push('walk');
+  const colW = r.width / cols.length;
+  cols.forEach((c, i) => {
+    const cx = colW * i + colW / 2; ctx.fillStyle = getComputedStyle(document.body).color; ctx.font = '12px system-ui'; ctx.textAlign = 'center';
+    if (c === 'ref') {
+      const e = REF.facings[facing], src = (e.walk && $('play').checked) ? e.walk[tick % e.walk.length] : (e.idle || e.walk[0]), im = img(src); if (!im.complete) return;
+      const bb = bbox(im), hOur = (fr0.sole - fr0.t) * k, s = hOur / Math.max(1, bb.h);
+      ctx.drawImage(im, bb.x, bb.y, bb.w, bb.h, cx - bb.w * s / 2, base - (fr0.h - fr0.sole) * k - bb.h * s, bb.w * s, bb.h * s);
+      ctx.fillText(REF.name + ' (reference)', cx, 14); return;
+    }
+    const fr = c === 'idle' ? idle : walk[$('play').checked ? tick % walk.length : Math.max(0, sel - (idle ? 1 : 0))];
+    const p = scaled(fr); if (p) ctx.drawImage(p, cx - fr.w * k / 2, base - fr.h * k, fr.w * k, fr.h * k);
+    if ($('lines').checked) line(ctx, cx - fr.w * k / 2, cx + fr.w * k / 2, base - fr.h * k + neckPx(fr) * k);
+    ctx.fillText(c === 'idle' ? 'standing' : 'walk' + ($('play').checked ? '' : ' frame ' + fr.frame), cx, 14);
+  });
+  ctx.strokeStyle = 'rgba(0,0,0,.2)'; ctx.beginPath(); ctx.moveTo(8, base - (fr0.h - fr0.sole) * k + .5); ctx.lineTo(r.width - 8, base - (fr0.h - fr0.sole) * k + .5); ctx.stroke();
+}
+function bbox(im) {
+  if (im._bb) return im._bb; const d = pix(im), W = d.width, H = d.height; let x0 = W, y0 = H, x1 = 0, y1 = 0;
+  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) if (d.data[(y * W + x) * 4 + 3] > 40) { if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y; }
+  return (im._bb = { x: x0, y: y0, w: x1 - x0 + 1, h: y1 - y0 + 1 });
+}
+function drawAll() { drawStrip(); drawStage(); }
+function controls() {
+  const [f, o] = vals(facing);
+  $('w').value = f.walk; $('s').value = f.idle; $('a').value = o.all; $('b').value = o.band;
+  $('wOut').textContent = '×' + f.walk.toFixed(2); $('sOut').textContent = '×' + f.idle.toFixed(2);
+  $('aOut').textContent = (o.all > 0 ? '+' : '') + Math.round(o.all) + ' px'; $('bOut').textContent = '×' + (+o.band).toFixed(1);
+  $('facings').innerHTML = ST.facings.map((x) => { const s = fit[x] && (Math.abs(fit[x].walk - 1) > .004 || Math.abs(fit[x].idle - 1) > .004); return `<button type="button" data-f="${x}" aria-pressed="${x === facing}"><span class="dot${s ? ' set' : ''}"></span>${x}</button>`; }).join('');
+  for (const b of $('facings').children) b.onclick = () => show(b.dataset.f);
+  drawAll();
+}
+async function show(x) {
+  facing = x; sel = -1; $('msg').textContent = 'loading ' + x + ' …';
+  F = await (await fetch('/api/facing?f=' + x)).json(); $('msg').textContent = '';
+  $('strip').innerHTML = F.frames.map((fr, i) => `<figure data-i="${i}"><canvas></canvas><figcaption>${fr.kind === 'idle' ? 'standing' : 'walk ' + fr.frame}</figcaption></figure>`).join('');
+  for (const fig of $('strip').children) dragNeck(fig);
+  controls();
+}
+function dragNeck(fig) {
+  const cv = fig.querySelector('canvas'); let down = false, y0 = 0, v0 = 0;
+  const fr = () => F.frames[+fig.dataset.i];
+  cv.onpointerdown = (e) => { down = true; cv.setPointerCapture(e.pointerId); sel = +fig.dataset.i; const [, o] = vals(facing); y0 = e.clientY; v0 = fr().kind === 'idle' ? o.idle : (o.walk[fr().frame] || 0); drawAll(); };
+  cv.onpointermove = (e) => {
+    if (!down) return; const [, o] = vals(facing), k = 260 / fr().h, d = (e.clientY - y0) / k / F.q;          // (page px -> the frame's own px)
+    if (fr().kind === 'idle') o.idle = Math.round(v0 + d); else { while (o.walk.length < ST.frames) o.walk.push(0); o.walk[fr().frame] = Math.round(v0 + d); }
+    drawAll();
+  };
+  cv.onpointerup = () => { down = false; };
+}
+$('w').oninput = () => { const [f] = vals(facing), n = +$('w').value; if ($('link').checked) f.idle = Math.round(f.idle * n / f.walk * 100) / 100; f.walk = n; controls(); };
+$('s').oninput = () => { const [f] = vals(facing), n = +$('s').value; if ($('link').checked) f.walk = Math.round(f.walk * n / f.idle * 100) / 100; f.idle = n; controls(); };
+$('a').oninput = () => { vals(facing)[1].all = +$('a').value; controls(); };
+$('b').oninput = () => { vals(facing)[1].band = +$('b').value; controls(); };
+$('resetN').onclick = () => { off[facing] = { all: 0, walk: [], idle: 0, band: 1 }; controls(); };
+$('reset').onclick = () => { fit[facing] = { walk: 1, idle: 1 }; off[facing] = { all: 0, walk: [], idle: 0, band: 1 }; controls(); };
+$('lines').onchange = drawAll; $('play').onchange = drawAll;
+$('save').onclick = async () => {
+  $('save').disabled = true; $('msg').textContent = 'saving and packing … (charpipe.py headfit)';
+  try {
+    const r = await (await fetch('/api/save', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ head_fit: fit, neck_offsets: off }) })).json();
+    $('msg').textContent = (r.ok ? 'saved - out/ packed\n' : 'NOT packed\n') + (r.log || []).join('\n');
+  } catch (e) { $('msg').textContent = 'could not save: ' + e; }
+  $('save').disabled = false;
+};
+new ResizeObserver(drawStage).observe($('stage'));
+setInterval(() => { if (F && $('play').checked) { tick++; drawStage(); } }, 1000 / 8);
+(async () => {
+  ST = await (await fetch('/api/state')).json(); $('name').textContent = ST.name;
+  if (ST.creature) { $('s').disabled = true; $('s').title = 'the standing picture is a walk frame here'; }
+  if (ST.creature) $('saveHint').textContent = 'Drawn on the mannequin: px are the strip\'s own. Save writes the heads as bodyedit.py changes (out/walk-<facing>-edits.json - creature.py cut lays them on again) and makes the strip and the export again. The standing picture is one of the walk\'s frames: it takes that frame\'s head.';
+  for (const [x, v] of Object.entries(ST.head_fit || {})) fit[x] = typeof v === 'number' ? { walk: v, idle: v } : { walk: v.walk ?? 1, idle: v.idle ?? 1 };
+  for (const [x, v] of Object.entries(ST.neck_offsets || {})) off[x] = { all: v.all || 0, walk: Array.isArray(v.walk) ? v.walk.slice() : Array(ST.frames).fill(v.walk || 0), idle: v.idle || 0, band: v.band || 1 };
+  if (ST.ref) REF = await (await fetch('/api/ref')).json();
+  show(ST.facings[0]);
+})();
+</script></body></html>

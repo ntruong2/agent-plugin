@@ -17,7 +17,7 @@ VPY = VENV / ('Scripts/python.exe' if os.name == 'nt' else 'bin/python')
 NEED = [('numpy', 'numpy', 'image maths'), ('PIL', 'pillow', 'reading and writing pictures'),
         ('scipy', 'scipy', 'cutting out, filling holes, fitting'), ('playwright', 'playwright', 'drives the browser that renders the 3D guide')]
 OPTIONAL = [('onnxruntime', 'onnxruntime', 'characters and creatures: runs the AI cut-out (without it charpipe\'s `finish` and creature.py\'s cuts stop - SPRITECAST_KEY=white cuts by the paper\'s white instead, which loses white clothes)'),
-            ('mediapipe', 'mediapipe', 'facecheck only: compares faces across characters (Python 3.9-3.12, pip install mediapipe)')]
+            ('mediapipe', 'mediapipe', 'faces: a head scaled about the neck under its chin (else measured from the crown - a hat can put it in the face), and facecheck (pip install mediapipe; 1.3 or newer runs on Python 3.13)')]
 
 
 def missing(py):

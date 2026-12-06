@@ -27,6 +27,7 @@ The same walk can be seen from above in 8 facings for an isometric or top-down g
 | `style` | a picture drawn in the look the creature is to have - a finished character of the same game is best. Only `design` reads it; everything after follows `design.png`. A person's may be the look in WORDS instead ("a modern Japanese anime illustration: clean thin lineart, soft cel shading ..."): a picture sets the line, the shading and how real it is, and words asking for another look lose to it *(an anime heroine drawn on the rain girl's anime-film picture came out half real - "more anime")* |
 | `style_words` | (optional) how that picture is drawn, in words, when the design drifts from it: "an anime film illustration with natural proportions: a thin fine dark line, smooth soft shading - not a cartoon mascot, no thick outline" took a first set of mascot-like monsters to the heroine's look |
 | `what` | the creature, part by part, and how it stands. A walker: "standing on its four legs" |
+| `front`, `face` | a person seen from above: the character's own picture standing whole from the front, in the look it is to have (it is then the style too - `style` only to bring it to another game's look), and its face close up (optional). `design` draws its turnaround on the mannequin from them - see Seen from above |
 | `height` | how tall the walk's FIRST frame is in the game, px (the heroine beside it: 144) - and a sheet's first frame, when the sheet gives none |
 | `frames` | the walk's frames, a step: 8 (default) - any from 4 to 32, from the side, from above and as pixel art (16 for a smoother step): more than a sheet holds are dealt round more sheets, the later ones drawn with the first as image 3 (~$0.08 each). A pixel-art walk laid out before keeps its sheets as they were. A four-legged walk in 4 frames is the same four leg shapes handed round the legs - it reads as flicker; use 8 or 16 |
 | `per_sheet` | 8 (default: two rows of four on a sheet - easier on the wallet) or 4 (one row, each figure twice as tall, ~1.8 times the pictures): **4 for steadier moves** - truer to the mannequin, the frames more alike, the joins between moves truer; recommended for a main character with many moves, above all one that turns (the README's anime woman - walk, stop, turn, hello, wave - is drawn at 4). Seen from above, 8 is usually fine - if a facing's frames turn about between the sheet's two rows (a guard's lower row came out more side-on than his upper one), take 4: two sheets a facing. Pixel art lays out its own sheets (as many frames as fit, 4 if they can). A set laid out before keeps what it was laid out with |
@@ -355,9 +356,22 @@ view - it shows WHO, not the view; a person's `design` is drawn to the mannequin
   each picture at a size of its own: `cut` prints it when a facing is more than 3 % off), and makes the south-east facing's first frame
   `"height"` px tall.
 - `out/walk-<facing>.png` - every facing on one cell size, with `"anchor"` in `creature.json`: the point of the cell that is the
-  ground under the figure (where the game puts its position) - and `out/stand-<facing>.png`, the walk's frame in which the feet pass
-  each other (the narrowest, measured on the mannequin): what stands still between walks. `"mirror": true` flips west, north-west
-  and south-west from their pairs instead of drawing them.
+  ground under the figure (where the game puts its position: the 3D ground under the mannequin's middle, a few px ABOVE the soles -
+  `"sole"` in character.json is the soles' row, measure a height or a face to it) - and `out/pause-<facing>.png` (it was
+  `stand-<facing>.png`), the walk's frame in which the feet pass each other: a foot is up in it. For a real standing pose add the
+  action `"stand": {"between": ["idle", "idle"], "frames": 3, "words": "standing still, relaxed, both feet on the ground, arms at the
+  sides"}` (~$0.07 a facing; `"idle_from"` names another): its middle frame, laid on the walk's cell by the anchors, is the idle -
+  `out/idle-<facing>.png` - made again on every export (bodyedit.py lists each, and lays a walk's every-frame change of shape on it too).
+  `"mirror": true` flips west, north-west and south-west from their pairs instead of drawing them.
+- What `cut` evens out on a person's walk, and prints: frames drawn SHORT-LEGGED or off the ground (the image model draws a frame or two
+  of a facing - mostly its first - 5-9 % shorter, the head as big; or its soles well above the others': she floats as she walks) have
+  the legs under the skirt's hem stretched back to the median height of the facing and its mirror, and are put down on the ground;
+  each facing is brought to the mannequin's height measured from the CROWN (bunny ears or a hat left out - measured to their tips a side
+  view, both ears in a row, came out shrunk); and the heads are scaled about a neck UNDER THE CHIN (face landmarks - `pip install
+  mediapipe` - 1.3 or newer, Python 3.13 too; a facing whose face is not seen takes the chin's height from the others). Without mediapipe the neck is
+  measured from the crown as before, and a tall hat can put it in the face: the face over it grown, the jaw under it only widened.
+- White on the figure's edge - white fur, lace, a white collar against the paper - is kept: what the AI cut-out sees as the figure, joined
+  to it, comes back where the white key took it for paper.
 - `step` is `[across, down]` px of a whole step on the picture: measured on the east facing as a side view's is, and turned for each
   facing on the ground seen 30° from above (south-east `[86.9, 43.4]`: 2:1, as an isometric ground). `preview` walks every facing over
   dotted ground.
@@ -371,6 +385,18 @@ out as the side view's: 0.71 of a standing height a step with the 30° view's sh
 turn allowed for.
 An animal from above: the fitted dog renders in all eight facings with its step measured on its paws (the boar: legs x0.44, body
 x1.76, 110 px of the render a step); none has been drawn from above yet - draw one facing first and look.
+
+### A person from above: the turnaround first
+`design` for a person seen from above draws a TURNAROUND on the mannequin (~$0.09), as the 3D way's `turnaround`: the mannequin standing seen
+by the game's camera from the front, its right side and behind (`turn-guide.png`), the character drawn over the three with the
+mannequin's build - from `"front"` (and `"face"`) or from the words and `"style"` → `design-front.png`, `design-side.png`,
+`design-back.png` (`design.png` is the front). Look at the three and show them before `walk`: the same person, the back belonging to the front, and the clothes as the user's picture
+or words have them - every facing is drawn from these, so a garment changed here is changed in every one (`design --again` draws them anew). Then each facing is drawn
+from the view nearest it - south, south-east, south-west: the front (and the face); east, west: the side and the front; north,
+north-east, north-west: the back and the front (its clothes' colours and details) - and no other facing's sheet (a south walk given the
+south-east sheet, drawn first, came back turned toward it); each prompt says these show WHO, the pose and the way it faces come from the pose sheet alone (a
+seated sitter given another facing's picture turned his face that way). Actions take the nearest view and their facing's walk; seated
+views the three views (and the face). A set whose design was one picture (no `design-side.png`) is drawn as before.
 
 ### A main character from above: actions in every facing, and seated *(the user: "the protagonist on the mannequin too")*
 What a character over its own 3D model gets from above, on the mannequin - charpipe.py renders the mannequin's actions and its seated
@@ -590,3 +616,11 @@ Another build that also stands on straight legs does not need another mannequin 
 (`"kind": "animal"`) whose turnaround is a plain figure like that one → `charpipe.py model` → `"mannequin": "path/to/model.glb"` in
 the creature's spec. In a character spec, `"mannequin": true` renders an animal as the grey figure with coloured legs and no tail,
 and `"fit": {"leg": .., "body": .., "nose_up": .., "nose_out": ..}` stretches it; `creature.py mannequin` writes both.
+
+`headedit.py SPEC.json [--ref OTHER/out]` (a head's size and neck line per facing, frame by frame) reads a person drawn on the mannequin seen
+from above too: each facing's walk as it is now (bodyedit.py's changes laid on), the neck line under the chin found in each frame (else at the
+facing's soles-to-chin height), the walk playing beside another character - a Tripo-made one's out/ - at the same height. Save writes the heads as
+bodyedit.py changes, one a frame (`{"frame": k, "head": c, "neck_y": row, "band": k}` in out/walk-<facing>-edits.json, so `cut` lays them on again with
+the rest), makes the strip and the export again; out/pause-<facing>.png is the walk's own frame (`from_frame`), so it takes that frame's head.
+Close bodyedit.py's page while headedit.py's is open: a save there writes the list it loaded, without the heads set since. A side view: a box over
+the head in `bodyedit.py` makes one bigger or smaller.

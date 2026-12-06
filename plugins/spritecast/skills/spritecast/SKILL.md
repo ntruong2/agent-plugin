@@ -67,7 +67,7 @@ below and read its reference file before the first step** - this file says what 
 | a lightning dash (drawn sprites): the body across in an instant, a bolt, afterimages, flashes | `dashfx.py` | creature.md "A lightning dash" | - | nothing |
 | a move from elsewhere on the rig (Mixamo FBX, Quaternius / RobotExpressive GLB - CC0, SOMA BVH); a move made of moves; attacks that join into a combo | `addclip.py`, `compose.py`, `motion.py` | character.md "Moves that join" | - | nothing |
 | files for Godot, Unity, Phaser, Aseprite | `export.py` | below | - | nothing |
-| fixing by hand | `touchup.py`; `pixeledit.py`; `bodyedit.py` (a drawn character's proportions and moves, white left over erased, the play order, an effect's muzzle on the drawn frames, the effect shown and turned off frame by frame and kind by kind, a frame's whole size about the feet - laid on a hi-res copy, so a change keeps the cut's sharpness); `propedit.py` (a held model's muzzle) | touchup.md; pixel.md "Fixing by hand"; creature.md "Proportions by hand" | - | nothing |
+| fixing by hand | `touchup.py`; `pixeledit.py`; `bodyedit.py` (a drawn character's proportions and moves, white left over erased, the play order, an effect's muzzle on the drawn frames, the effect shown and turned off frame by frame and kind by kind, a frame's whole size about the feet - laid on a hi-res copy, so a change keeps the cut's sharpness); `propedit.py` (a held model's muzzle); `headedit.py` (a person's head size per facing - 3D-guided or on the mannequin seen from above, walk and standing apart, and the neck line it is scaled about, frame by frame, beside another character) | touchup.md; character.md "Head size by hand"; pixel.md "Fixing by hand"; creature.md "Proportions by hand" | - | nothing |
 
 Two flows are called a creature: a monster for a SIDE view, drawn in 2D with no 3D model of it, is `creature.py`; an ISOMETRIC prop
 whose parts move (a ghost) is `proprig.py` + `propanim.py`.
@@ -106,14 +106,21 @@ cannot see a body turned the wrong way inside a right outline (a back view with 
 animation is `creature.py` on the same mannequins (side view or from above), or `charpipe.py` over the character's own 3D model.
 
 ## The main character: on a mannequin or on its own 3D model - ask
-Both make a game's main character. **Offer the mannequin first** and say what each costs:
-- **On a mannequin (`creature.py`, below)** - about $0.6 for the design and a walk in 8 facings (~$0.35 in 4), ~$0.07-0.09 a sheet after; no Tripo.
+Both make a game's main character. **From the side, offer the mannequin first; from above (an iso view), recommend its own 3D model** *(the user:
+"마네킹은 사이드 뷰에서 문제되는경우는 적다 … 아이소뷰는 TRIPO")* - and say what each costs:
+- **On a mannequin (`creature.py`, below)** - about $0.6 for the design and a walk in 8 facings (~$0.35 in 4; ~$0.75 from above, with its turnaround), ~$0.07-0.09 a sheet after; no Tripo.
   From the side: the walk, actions with a thing in the hand, effects and a shot's bullet, a level-up in other clothes on the same moves
   (the README's Rain Girl). From above: the walk in 8 or 4 facings, every action drawn in each facing, and the seated views for `seat.py`.
-- **On its own 3D model (`charpipe.py`)** - about $2 and ~75 Tripo credits. Recommend it only for one of these, and say which:
+- **On its own 3D model (`charpipe.py`)** - about $2 and ~75 Tripo credits. Recommend it for one of these, and say which:
   pixel art (always its own model - the user's call); a shadow that must follow a big outline sharply (a long skirt, a cloak, big hair:
   the mannequin's shadow is soft); a game whose other outfits of this character are already 3D models (keep one way - its seats, rides
-  and secondary motion read that model); `"draw": false` (the renders as the frames).
+  and secondary motion read that model); `"draw": false` (the renders as the frames). **And whenever the user wants it photoreal, more
+  accurate or more immersive** *(the user)*: on the mannequin the image model imagines the character's body anew in every frame - legs a
+  frame shorter, a facing taller, the head a size off - and a photoreal look shows each of those; over the character's own model one body
+  holds the build, the proportions and the clothes the same in every facing and frame, and its moves join without the height or the face
+  jumping. Those drifts show mostly from above, where each facing is drawn on its own: from the side the mannequin rarely has them, and a
+  main character is most likely fine on it. From above, the mannequin is for light work: townspeople, monsters, pixel drafts, a quick look
+  (and `headedit.py` evens its heads).
 
 ## A walking character (`charpipe.py`) - [reference/character.md](reference/character.md)
 **Ask first:**
@@ -193,7 +200,11 @@ For what a game needs many of, no 3D model of each is made. A spec with `"style"
   lizard - fitted to the design's leg length and body depth, walking in a trot with its body bending in an S.
 - **A person** (`"mannequin": "man" | "woman" | "boy" | "girl" | "child" | "toddler"`, a build of a man or a woman - `"muscular_man"`, `"heavy_woman"`, `"old_man"`, `"tall_woman"`, `"idol_man"`, `"curvy_woman"` ... - or `"dwarf"`, `"giant"`, `"chibi"`: creature.py PEOPLE, all 20 in docs/mannequins.gif; the builds wear plain fitted shorts of their own grey): `mannequin` FIRST (free: the bald figure walking, and standing in the view
   the design is drawn in) → `design` (PAID: the character drawn standing as the mannequin stands, of its build) → `walk` (PAID). No
-  fitting for people. Every mannequin has EYES - two black dots on a person's face, one on each side of an animal's head - and each action's prompt
+  fitting for people. **Seen from above, ask for their pictures**: `"front"` - the character standing, whole, from the front, in the look it
+  is to have (then no `"style"`, unless it must match another game's look) - and `"face"` (optional, close up). `design` then draws its
+  TURNAROUND on the mannequin (~$0.09: front, side, back from the game's camera - show the three before `walk`: every facing follows them, so the clothes must be the user's), and every facing is drawn with the view
+  nearest it (the south ones the front and the face, east and west the side, the north ones the back and the front) - no other facing's
+  sheet beside it: about $0.75 for the turnaround and a walk in 8 facings. Words alone still work (`"style"` + `"what"`). Every mannequin has EYES - two black dots on a person's face, one on each side of an animal's head - and each action's prompt
   says, frame by frame from the 3D, where it turns its back or bows its head: on a bald round head the image model could not tell its back from
   its face (a recovery from a spinning cut, her back to the viewer, came back drawn face up). Left out, `"mannequin"` is chosen from `"what"` - a man, a woman, a boy or a girl (about twelve), a child (a little
   one), a toddler, a dwarf, a giant (an ogre, a troll), a chibi, an animal on four legs (the dog), an age moving it (60 and over: old), a build said of
@@ -209,7 +220,8 @@ For what a game needs many of, no 3D model of each is made. A spec with `"style"
   `"face": "away"`, `"hold": "back"`, `"trail": "water"`. `cut` writes `out/character.json`: `export.py <name>/out` packs it for the engines.
 - **Seen from above** (`"view": "above"`, an isometric or top-down game): the walk in 8 facings (`"facings"`: 4, `"cardinal"`), ONE
   PAID picture a facing (~$0.06 each; `walk --only south-east` first, show it, then the rest), the design may be the side view's.
-  `out/walk-<facing>.png`, `out/stand-<facing>.png`, an `anchor` (the ground under the figure) and a `[across, down]` step each.
+  `out/walk-<facing>.png`, `out/pause-<facing>.png`, an `anchor` (the ground under the figure) and a `[across, down]` step each; a
+  `"stand"` action (`between` idle and idle) makes the standing idle (creature.md).
 - **Pixel art - from the side or from above: the character's own 3D model** (Tripo: `charpipe.py` + `pixelart.py`, as the Rain Girl game
   was made), not the mannequin - the user's call: the mannequin is for painted sprites. Several characters for one game: the same
   `pixelart.py --body N` for each (sized by the neck bone - a hat does not shrink the body as it does by `--px`). Shrunk to sprite pixels it leaves the image model
@@ -301,6 +313,11 @@ pixels back (a white shirt the cut-out took for paper), blue paints a prop's fro
 into place. **It is a server: start it in the background**, give the address, stop it when they are done; then `touchup.py SPEC.json
 --apply`. Offer it whenever a cut-out, a front piece or a seat looks off - painting by hand is the most accurate step. Never paint for
 them without asking.
+`headedit.py CHAR.json [--ref OTHER/out]` (free) is the same kind of local page for a person's head - 3D-guided, or drawn on the mannequin
+seen from above (creature.md "Proportions by hand": the heads saved as bodyedit.py changes, the strip and the export made again): each facing's
+standing view and walk frames with the neck line found under the chin, sliders for the head (walk, standing), the neck line, the taper,
+a line dragged per frame, the walk playing beside another character at the same height; Save writes `head_fit` and `neck_offsets` and
+runs `charpipe.py headfit` (free). Offer it when the user says a head looks too big or too small, or jumps from frame to frame.
 
 ## Rules
 - Money: the rule at the top. Spend only what the user agreed to; show the free render first.

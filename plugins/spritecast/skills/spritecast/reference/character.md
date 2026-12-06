@@ -11,7 +11,7 @@ Three OKs: `turnaround`, `3d` (= `model` + `rig` + `render`), `draw` (then `fini
 | `model` | Tripo multiview-to-model from the three drawn views (turned to face front for the rig); or Meshy multi-image-to-3D with `"modeler": "meshy"` | ~30 Tripo credits (+10 if it comes back uncoloured; or ~30 Meshy) |
 | `rig` | Tripo: rig check, rig (mixamo bones), walk + idle retargeted in place; bone names fixed, the walk's hips put back, feet planted as modelled | ~45 Tripo credits |
 | `render` | the walk (8 frames × 8 facings) and the idle (8 facings: SpriteCast's own standing pose, `idleclip.py`, added to a copy of the rig - `"idle_from": "tripo"` for the rig's own), the head raised `head_up`° (a rig's walk looks down); each with its 3D shadow (`-s.png`) | free |
-| `draw` | 4 frames a call on one sheet; the front first, every other sheet given it; a walk's second sheet given its first; every facing drawn (`"mirror": true` flips the west side from the east) | ~$0.10 a sheet, 18 sheets ≈ $2 (12 ≈ $1.3 with `"mirror": true`) |
+| `draw` | 4 frames a call on one sheet; each facing from its renders and the turnaround alone (no other facing's sheet: one drawn from another side pulls the head toward it); a walk's second sheet given its first; every facing drawn (`"mirror": true` flips the west side from the east) | ~$0.10 a sheet, 18 sheets ≈ $2 (12 ≈ $1.3 with `"mirror": true`) |
 | `finish` | each frame cut out (its cell cut wider), fitted onto its render (one upper-body size per sheet, the legs to the render's feet), heads steadied within a facing and sized to the 3D model's in every facing, `head_fit` applied, edges cleaned; strips and a shadow per frame | free |
 | `preview` | every frame on one sheet, a GIF per facing, and every facing walking at once in `walk-all.mp4` (with ffmpeg) | free |
 | actions | (optional) `"actions"` in the spec: each rendered, drawn and finished like the walk → `out/<name>-<facing>.png`, `"actions"` in `character.json`; `rig` asks Tripo for the presets (run, jump, slash, shoot, dive, climb, fall, hurt, turn; three beside walk and idle), your own rig gives any clip; `"hold"` puts a shape-built thing (an umbrella) in the right hand; `"head": "as_render"` draws the head bowed and turned as the render (the slash's default - the walk's "eyes ahead" lifted it); `"fps"` in an action sets its pace in the game in place of its clip's own (the rain girl's cuts: 14.3, 70 ms a frame, the joins before and after at 9 - the cut read as weak at the clip's pace; a pause on the frame that hits is the game's to add, when something is hit); `redraw` covers actions: a held thing in the wrong place (checked against the render's held thing alone) is redrawn by itself, a frame only a little off is listed for the user (`--low` redraws it too) | ~10 Tripo credits and ~$1.8 an action |
@@ -19,6 +19,8 @@ Three OKs: `turnaround`, `3d` (= `model` + `rig` + `render`), `draw` (then `fini
 | `export.py <name>/out` | (its own script) the finished set as files an engine opens as they are → `out/export/`: `godot/` (a folder to drop into a Godot 4 project: `<name>.tscn` with Shadow and Body, two SpriteFrames, `<name>.gd` with `play("walk", "south-east")`), `phaser/` (`<name>.js`, an ES module for Phaser 3: `preload`, `create`, `add`), `aseprite/` (`<name>-<action>.aseprite`: a tag per facing, layers `shadow` and `body`, a slice `feet` with the pivot; a swing's effect as a layer `effect`), `unity/` (copy its contents into `Assets/`: an editor script builds `<name>.prefab` - Animator > Shadow, Body - with a clip per animation; `GetComponent<Animator>().Play("walk_south_east")`). Each animation's shadows become one strip with one offset; a swing's effect (`"trail"`) is a third sprite, Effect, over the body, at its own pace - its cells on sheets of at most 4096 px a side (several where one would pass it: `<key>-effect.png`, `-effect-2.png` ...), which Godot, Phaser and Unity read in order. `--only godot,aseprite`, `--to DIR`, `--name`. Checked by opening them in Godot 4.7, Phaser 3.90, Aseprite and Unity 6000.3; pixel sets (`pixel.json`) are not read yet | free |
 | `pack` | frames/ → out/ strips again (after `touchup.py --apply`; `finish` packs too) | free |
 | `touchup.py` | (optional) a local page to fix frames by hand: red clears, green brings pixels back from the drawing; `--apply` lays them on and packs; `finish` re-applies them | free |
+| `headfit` | the frames as `finish` left them before `head_fit` (`frames/prefit/`) with `head_fit` and `neck_offsets` laid on again, touch-ups applied, packed - what `headedit.py` runs on Save; a facing flipped or mixed from its pair runs the whole `finish` | free |
+| `headedit.py` | (optional, needs mediapipe for the chin) a local page to set the head by hand - see "Head size by hand" | free |
 | `facecheck` | (optional, needs mediapipe) one character's head for its height against another's, facing by facing, by face landmarks; `--apply` writes `head_fit` | free |
 
 ## The spec (`<name>.json`)
@@ -75,7 +77,9 @@ Three OKs: `turnaround`, `3d` (= `model` + `rig` + `render`), `draw` (then `fini
 | `shadow` | `"3d"` (default): each frame's shadow from the 3D body; `"none"` leaves them out |
 | `anchor` | `"ground"` (default): the feet are the 3D ground under the character's middle; `"soles"`: the bottom of the shoes standing (2 px under the lowest painted pixel of the standing front). In this view the ground under the middle is 4-7 game px above the near sole, so next to characters anchored on their soles a `"ground"` one stands sunk in |
 | `redo_below` | the overlap under which `finish` names a sheet for `redraw` (0.75). For people 0.8 was tried and was too high: of four outfits the frames that were really wrong scored 0.57-0.74, and the many at 0.75-0.79 looked fine walking - what the score can't see (a head growing and shrinking, ears the wrong way round) shows in `walk-all.mp4` |
-| `head_fit` | `{facing: factor}`: the head rescaled about the neck by that much in `finish`, after the heads are sized to the 3D - written by `facecheck --apply` to match another character, or by hand |
+| `head_fit` | `{facing: factor}` or `{facing: {"walk": factor, "idle": factor}}`: the head rescaled about the neck by that much in `finish`, after the heads are sized to the 3D - written by `facecheck --apply` to match another character, by `headedit.py`, or by hand |
+| `neck_offsets` | `{facing: {"all": px, "walk": [px a frame] or px, "idle": px, "band": k}}`: the neck line `head_fit` scales about moved down (+) or up (-) from the one found under the chin, in px of the frames' own size; `band` times the taper under it (0.06 of the height). Written by `headedit.py` |
+| `even_heads` | `true` (default): `finish` sizes each facing's head to the 3D model's (within ±5 %) before `head_fit`; a number is its own limit (0.15 the old one); `false` leaves the heads as drawn and steadied |
 
 ## Output (`<name>/out/`)
 `walk-<facing>.png` (a strip of `frames`), `idle-<facing>.png`, `shadows/walk-<facing>-<i>.png` and `shadows/idle-<facing>.png`
@@ -146,7 +150,8 @@ north-east, north, north-west, west, south-west.
 - **Heads sized to the 3D model in every facing** (`even_heads`): the facings are drawn one by one and came out up to ~15 % apart (an
   alien's side views). Sizing them to the front's was tried first - and the front was the big one (a face check showed it). Each
   facing's drawn head against its renders by the silhouette under the crown (`head_vs_render`, ~ the square root of the head's size, so
-  the correction is squared and measured again), rescaled about the neck, at most 15 %.
+  the correction is squared and measured again), rescaled about the neck, at most 5 % (it was 15 %: a woman's long hair and headband
+  read as head and her side views came out 13-15 % too big).
 - **Comparing two characters** (`facecheck`): hair fools any silhouette measure - one outfit's full waves read as a big head, and
   matching others to it made their fronts 12 % too big. Face landmarks (MediaPipe's Face Landmarker: forehead 10 to chin 152, over
   chin to the soles) don't see hair. Only fronts and three-quarters have a face to find; the backs and profiles are given the same
@@ -471,3 +476,23 @@ per sheet (its height is mostly the tail), so a low score there is the drawing i
   only the part that shows.
 - Measured: the rain girl's run and jump fit at 0.78+ in every frame on the first drawing; the slash's lower frames are mostly deep bends
   drawn a touch upright - fine in motion: show them beside their renders and let the user keep them or redraw.
+
+## Head size by hand
+
+`headedit.py CHAR.json [--ref OTHER/out] [--port 8797]` (free; also given the character's folder or its `out/`) is a page on 127.0.0.1.
+**It is a server: start it in the background**, give the address, stop it when the user is done. It reads `frames/prefit/`, the
+frames `finish` keeps from just before `head_fit`, and `frames/prefit/necks.json`, the neck found in each frame: under the chin
+(MediaPipe's landmark 152), or where no face shows (a back) at the soles-to-chin height of the facing's other frames. A set finished
+before 0.42.0 has neither: run `finish` once (free).
+
+- Per facing, the standing view and every walk frame in a row, each with its neck line dashed.
+- Sliders: the walk's head and the standing view's head (0.7-1.4, linked or apart), the neck line moved for every walk frame, the taper
+  under the line. Drag a frame's line to move it alone: a profile whose chin was found a little low, a frame where the collar was taken
+  for the jaw.
+- The walk plays at the game's pace beside the standing view, and `--ref` another character's finished set at the same height, the feet
+  on one line - the way to match a second outfit to the first.
+- The preview scales each head with the same arithmetic as `charlib.rescale_head`; its head columns are those found for the neck as
+  detected, so a line moved far may look a little different once saved. Save is exact: it writes `head_fit` and `neck_offsets` and runs
+  `charpipe.py headfit` (seconds; a facing flipped or mixed from its pair runs the whole `finish`).
+
+`creature.py`'s sets are not read: their heads are evened inside `cut`; a box over the head in `bodyedit.py` makes one bigger.

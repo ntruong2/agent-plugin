@@ -7,7 +7,8 @@ right - a game flips them; "view": "above" draws the walk seen from above in 8 f
     design → mannequin (LOOK) → walk → sheets                   mannequin → design → walk → sheets
 
     python creature.py design    MON.json [--yes] [--again]   PAID (OpenAI, ~$0.06): <name>/design.png, in the look of the spec's "style" picture
-                                                              (a person: standing as the mannequin stands and of its build - `mannequin` first)
+                                                              (a person: standing as the mannequin stands and of its build - `mannequin` first;
+                                                              seen from above: its turnaround - front, side, back - ~$0.09)
     python creature.py mannequin MON.json                     free: the mannequin's walk rendered (<name>/mannequin/render) and laid out as the guide
                                                               <name>/walk-guide.png. An animal: given the design's leg length, body depth and neck - LOOK
     python creature.py walk      MON.json [--yes] [--again]   PAID (~$0.06): the design drawn on the guide's poses -> out/walk.png
@@ -40,6 +41,8 @@ The spec: {"name": "boar", "style": "hero.png", "what": "a stout wild boar ... s
   redo_below 0.5: a person's frame overlapping the mannequin less is named by `cut` (clothes and hair are not on the bare mannequin: 0.75 is a
              render's). An animal has none - look at it
   style_words  how the style picture is drawn, in words, if the drawing drifts from it
+  front, face  a person seen from above: its own picture standing from the front (its look - and its style unless "style" is given) and its face
+             close up; `design` draws its turnaround on the mannequin (front, side, back), and each facing is drawn from the view nearest it
   sun_disc   seen from above: the RADIUS in degrees (half the width) of the sun the mannequin's 3D shadow - the figure's shadow - is rendered from (4.5; 0.27 the real sun's, sharp)
 
 Files go to <the spec's folder>/<name>/. Reference: reference/creature.md."""
@@ -169,12 +172,25 @@ def load(path):
             if a_.get('hold', True) not in (True, False, 'back') and not (isinstance(a_.get('hold'), dict) and a_['hold'].get('kind') in ('pistol', 'watergun', 'sword', 'umbrella')): sys.exit(f'spec: action "{n_}" - "hold" is "back" (the sword slung across the back, both hands free: '
                                                                             'a ladder) or false (nothing held); left out, the sword is in the hand')
     s['actions'] = acts
+    if not s.get('above') and 'stand' in acts:          # (a side view's standing picture is out/stand.png - an action of that name would write over it)
+        sys.exit('spec: action "stand" - seen from the side the standing picture is already the design cut out (out/stand.png); name the action otherwise')
+    s['idle_from'] = s.get('idle_from', 'stand')
+    if s.get('above') and s.get('person') and s['idle_from'] not in acts:
+        print(f'NOTE: no "{s["idle_from"]}" action - the idle will be the walk paused mid-step (a foot up). For a standing pose (~$0.07 a facing): '
+              '"actions": {"stand": {"between": ["idle", "idle"], "frames": 3, "words": "standing still, relaxed, both feet on the ground, arms at the sides"}}')
     # SEATED (a person seen from above: "sit": true, or charpipe.py's seat options {...}) - the mannequin bent into sitting in every facing (charpipe.py sit,
     # free), drawn over (`sit`, PAID) and put on a prop's seat by seat.py, as a character made over its own 3D model is
     if s.get('sit'):
         if not (s['person'] and s['above']): sys.exit('spec: "sit" - a person seen from above ("view": "above"); seen from the side a seated pose is a "sheets" entry or an action (Quaternius\'s "Sitting")')
         if s['pixel']: sys.exit('spec: "sit" with "pixel" - pixel art goes on the character\'s own 3D model (charpipe.py sit + pixelart.py)')
     s['sit'] = s.get('sit') or None
+    # THE CHARACTER'S OWN PICTURES (a person seen from above): "front" - it standing, whole, from the front, in the look it is to have (then "style" is
+    # needed only to bring it to another game's look); "face" - its face close up. `design` draws its turnaround on the mannequin from them
+    for k in ('front', 'face'):
+        if s.get(k):
+            f_ = (p.parent / s[k]).resolve()
+            if not f_.exists(): sys.exit(f'spec: "{k}" {f_} is not there')
+            s[k] = str(f_)
     if s['pixel'] and not s.get('pixel_ok'):
         print('NOTE: pixel art - we recommend the character\'s own 3D model, from the side or from above (Tripo: charpipe.py + pixelart.py, as the Rain Girl '
               'game was made); the mannequin is for painted sprites. Shrunk to sprite pixels it leaves the image model too little to follow (a held umbrella '
@@ -202,6 +218,7 @@ def draw(what, P, imgs, out, size):
 
 
 def design(s, d, root, args):
+    if s['person'] and s['above'] and not s['pixel']: return design_turn(s, d, root, args)
     out = d / 'design.png'
     if out.exists() and not args.again: return print(f'design: {out} is there (--again to draw it anew)')
     if not s.get('style'): sys.exit('spec: "style" is missing - a picture drawn in the look the creature is to have (a character of the game)')
@@ -233,6 +250,86 @@ def design(s, d, root, args):
              "Plain pure white background, no ground, no shadow, no text, no frame, and nothing of image 1 in the picture.")
     (d / 'design-prompt.txt').write_text(P); c = draw('design', P, imgs, out, '1024x1024'); print(f'design: {out}  ${c:.2f} - look at it before anything is drawn from it')
     if not s['person'] and (d / 'walk-guide.png').exists(): print('design: the walk guide was fitted to the design before this one - run `mannequin` again before `walk`')
+
+
+TURN = ('front', 'side', 'back')
+TURN_FACING = {'front': 'south', 'side': 'east', 'back': 'north'}
+
+
+def turn_views(d):
+    """the turnaround's three views as cut (`design` of a person seen from above): {view: path} - or None for a set drawn from one design picture"""
+    T = {v: d / f'design-{v}.png' for v in TURN}
+    return T if all(f.exists() for f in T.values()) else None
+
+
+def design_turn(s, d, root, args):
+    """PAID (~$0.09): A PERSON SEEN FROM ABOVE - ITS TURNAROUND ON THE MANNEQUIN, as the 3D way's `turnaround`: the mannequin standing seen by the game's camera from the
+    front, its right side and behind, laid side by side (turn-guide.png), the character drawn over the three - its own build the mannequin's, from its "front"
+    picture (and "face") or from the words. -> design-front.png, design-side.png, design-back.png (design.png: the front). Each facing is then drawn with the
+    view nearest it (the user: one SE picture left the backs and sides to guesswork)"""
+    out = d / 'design-turn.png'
+    if out.exists() and not args.again and turn_views(d): return print(f'design: {out} is there (--again to draw it anew)')
+    R = d / 'mannequin/render'; ren = {v: R / f'idle-{TURN_FACING[v]}.png' for v in TURN}
+    if not all(f.exists() for f in ren.values()): sys.exit('design: a person - `mannequin` first (the turnaround is drawn on the mannequin standing)')
+    pic = root / s['style'] if s.get('style') else None; pic = pic if pic and pic.suffix.lower() in ('.png', '.jpg', '.jpeg', '.webp') and pic.exists() else None
+    front, face = s.get('front'), s.get('face')
+    if not front and not s.get('style'): sys.exit('spec: "front" (the character standing, from the front, in its look) or "style" (a picture of the look, or the look in words) is missing')
+    fr = {v: Image.open(f).convert('RGBA') for v, f in ren.items()}; bb = {v: f.getbbox() for v, f in fr.items()}
+    W = max(b[2] - b[0] for b in bb.values()); H = max(b[3] - b[1] for b in bb.values()); cl = cells(3); _, _, cw, ch = cl[0]; k = min((cw - 80) / W, (ch - 160) / H)
+    g = Image.new('RGB', SHEET, 'white')
+    for (cx, cy, _, _), v in zip(cl, TURN):
+        c = fr[v].crop(bb[v]); c = c.resize((max(1, round(c.width * k)), max(1, round(c.height * k))), Image.LANCZOS); g.paste(c, (cx + (cw - c.width) // 2, cy + ch - 80 - c.height), c)
+    gp = d / 'turn-guide.png'; g.save(gp)
+    imgs = [gp]; said = []
+    if front: imgs.append(Path(front)); said.append(f"Image {len(imgs)} is the CHARACTER, standing, from the front: WHO it is - its face, hair, clothes, colours and everything it wears"
+                                                   + ("" if pic or (s.get('style') and not pic) else " - and its drawing style") + ". Its own proportions in it do not count: the build is the mannequin's")
+    if pic: imgs.append(pic); said.append(f"Image {len(imgs)} is a character of the game, shown for its DRAWING STYLE only - draw in exactly its style: its line, its shading, "
+                                          "its colours and degree of realism" + (f" ({s['style_words']})" if s.get('style_words') else ''))
+    if face: imgs.append(Path(face)); said.append(f"Image {len(imgs)} is the character's FACE close up - draw the face exactly so")
+    style = (f" Drawn in this drawing style: {s['style']}" + (f" ({s['style_words']})" if s.get('style_words') else '') + "." if s.get('style') and not pic else
+             f" Drawn in exactly the drawing style of image 2" + (f" ({s['style_words']})" if s.get('style_words') else '') + "." if front and not pic else '')
+    P = (f"Image 1 is a TURNAROUND SHEET: a plain bald MANNEQUIN of a {WHO[s['mannequin']]} standing, shown three times side by side, each seen by a game's camera from ABOVE, "
+         f"looking about {s['pitch']} degrees down: on the LEFT from the FRONT (facing the viewer), in the MIDDLE from its RIGHT SIDE (facing RIGHT), on the RIGHT from "
+         f"BEHIND (its back to the viewer). It has no hair and no clothes - it shows only the three VIEWS and the BUILD; {EYES}. Its {LIMBS_P}; the rest of it is grey. "
+         + ' '.join(w + '.' for w in said) +
+         " Draw the character three times - one in place of each mannequin, exactly at its place and size, standing exactly as it stands, turned exactly as it is turned "
+         "(the front, its right side, its back), the arms hanging at the sides - with the mannequin's height, proportions and build under its clothes. The side and the back "
+         "drawn as they must be to belong to the front: the back of the hair and of every garment, how each garment goes round the body. The same character in all three: "
+         f"the same face, hair, clothes and colours.{style} A finished illustration: not pixel art, not a 3D render. The character: {s['what']} "
+         f"Each one whole from head to feet, none touching another or the sheet's edge. NOTHING of the mannequin shows: none of its {MARKS}, no bald head, no bare body. "
+         "Plain pure white background, no ground, no shadow, no lines, no text.")
+    if not CP.gate(args, f'design: the turnaround - one OpenAI picture, about ${0.07 + 0.02 * (len(imgs) - 1):.2f}'): return
+    (d / 'design-prompt.txt').write_text(P); c = draw('design', P, imgs, out, f'{SHEET[0]}x{SHEET[1]}')
+    im = Image.open(out).convert('RGB'); im = im if im.size == SHEET else im.resize(SHEET, Image.LANCZOS)
+    for i, ((cx, cy, cw_, ch_), v) in enumerate(zip(cl, TURN)):
+        cc, m = figure_in_cell(out, im, (cx, cy, cw_, ch_), i, 3, '`design --again`'); f = cut_out(cc, m); f = f.crop(f.getbbox())
+        bg = Image.new('RGBA', (f.width + 80, f.height + 80), (255, 255, 255, 255)); bg.alpha_composite(f, (40, 40)); bg.convert('RGB').save(d / f'design-{v}.png')
+    shutil.copy(d / 'design-front.png', d / 'design.png')
+    print(f'design: {out}  ${c:.2f} - the turnaround: design-front.png, design-side.png, design-back.png. LOOK at the three (the same person, the back belonging to the front) and SHOW them - the clothes as the user\'s picture or words have them: every facing is drawn from these; `design --again` (PAID) if not - before `walk`')
+
+
+def refs_for(s, d, x, w='character'):
+    """THE PICTURES A FACING IS DRAWN FROM (after the pose sheet): with a turnaround, the view nearest it first - the front for the south ones (and the face),
+    the side for east and west, the back for the north ones (and the front, for the clothes' colours and details) - else the design. -> [(path, words)]"""
+    T = turn_views(d)
+    if not T: return [(d / 'design.png', f"a {w} of a game, drawn standing - it shows WHO it is, not the view")]
+    face = [(Path(s['face']), "its FACE close up - the face exactly so")] if s.get('face') else []
+    if x.startswith('south'): return [(T['front'], "the character standing, seen by the same camera from the FRONT")] + face
+    if x in ('east', 'west'): return [(T['side'], "the character standing, seen by the same camera from its SIDE (facing right)"), (T['front'], "the character from the FRONT")]
+    return [(T['back'], "the character standing, seen by the same camera from BEHIND"), (T['front'], "the character from the FRONT - the colours and details of its clothes")]
+
+
+def refs_words(refs):
+    return (' '.join(f"Image {i + 2} is {w}." for i, (_, w) in enumerate(refs)) + (" They show WHO it is and how it looks from each side - the pose and the way it faces "
+            "come from image 1 alone. " if len(refs) > 1 or turn_like(refs) else ' '))
+
+
+def turn_like(refs):
+    return any(Path(p).name.startswith('design-') for p, _ in refs)
+
+
+def between_sheet(k):
+    return BETWEEN_SHEET.replace(' Image 3 ', f' Image {k} ').replace("image 3's", f"image {k}'s").replace("pose in the same cell of image 3", f"pose in the same cell of image {k}")
 
 
 # ---- the design's build, read off its picture ------------------------------------------------------------------------------------------
@@ -715,8 +812,8 @@ def key(im, ai=None):
     """what of a picture is the figure. The paper's white joined to the picture's edge is not (so a spray of drops, a wisp of mist, a scattering of leaves all
     stay - an AI cut-out alone drops such loose pieces); and the paper SHUT IN between its limbs is not either - told from white clothes and pale coats by the AI
     cut-out (BiRefNet, as for a character's frames): paper is the white where IT sees no figure. A herbalist stood with a white panel between her legs, a stag walked
-    with one between its forelegs, while this was the white key alone. `ai`: () → the AI cut-out of `im` (kept from an earlier `cut`: ai_mask), asked for
-    whenever any near-white is shut in. SPRITECAST_KEY=white: only white as pure as the paper is taken
+    with one between its forelegs, while this was the white key alone. And the AI's figure joined to it is kept: white fur or lace on the figure's edge,
+    which the white key took for paper. `ai`: () → the AI cut-out of `im` (kept from an earlier `cut`: ai_mask). SPRITECAST_KEY=white: only white as pure as the paper is taken
     for paper. With no onnxruntime it stops (CL.NO_ORT), as a character's frames do: it fell back on the white key by itself and nobody knew."""
     m = CL.white_key(im); x = np.asarray(im.convert('RGB')).astype(int)
     if os.environ.get('SPRITECAST_KEY') == 'white':
@@ -724,8 +821,18 @@ def key(im, ai=None):
         return m & ~big[hl]
     if not CL._have_ort(): sys.exit(CL.NO_ORT.format(py=sys.executable))
     paper = (x.min(2) > 232) & (x.max(2) - x.min(2) < 18); hl, hn = ndimage.label(m & paper)                  # (paper is white_key's own near-white: m & paper is
-    if not hn: return m                                                                                       # exactly the white shut in)
-    A = ai() if ai else CL.ai_key(im)
+    A = ai() if ai else CL.ai_key(im)                                                                         # exactly the white shut in)
+    if hn: m = _paper_off(m, x, paper, A)
+    # WHITE ON THE FIGURE'S EDGE (fur, lace, a white collar - the user: "white ears and the chest's fur cut, see-through"): the white key takes near-white
+    # joined to the picture's edge for paper, and a white plush ear or a fur neckline drawn against the paper IS joined to it. What the AI sees as the figure
+    # (its 1 px soft rim left to the white key) comes back - only where it joins the figure the white key found, so a loose speck the AI imagines does not
+    A2 = ndimage.binary_fill_holes(A) & ~ndimage.binary_dilation(~A, iterations=1); lab, n = ndimage.label(m | A2)
+    if n: keep = ndimage.maximum(m, lab, np.arange(1, n + 1)) > 0; A2 = A2 & np.concatenate([[False], keep])[lab]
+    return m | A2
+
+
+def _paper_off(m, x, paper, A):
+    """key()'s paper shut in between the limbs taken off: the white where the AI cut-out `A` sees no figure, and what is left of it at a gap's edge"""
     hl, hn = ndimage.label(m & paper & ~ndimage.binary_dilation(A, iterations=3)); big = np.bincount(hl.ravel()) >= 12; big[0] = False; m = m & ~big[hl]
     # WHAT IS LEFT OF THE PAPER AT A GAP'S EDGE (the user: "white pixels left on the new guard and the woman" - 14 and 37 of them, between the legs and by an
     # arm): the patches under 12 px, and the rim the 3 px of grace round the AI's figure kept. Near-white that the AI sees no figure in and that touches what is
@@ -1038,15 +1145,15 @@ def own_words(s, x):
             + (" - seen from BEHIND: its back, its hindquarters and its tail, the back of its head; its face does not show. " if back else ". "))
 
 
-def above_prompt(s, x, idx=None):
+def above_prompt(s, x, idx=None, refs=None):
     """the walk of ONE facing seen from above, drawn on its guide (image 1) as the design (image 2) - the sheet the user's isometric test drew a guard on
     (`idx`: the frames of this sheet, when a facing is drawn on two)"""
     n = len(idx) if idx else s['frames']; c, r = GRID[n]; man, bare = mannequin_words(s); w = 'character' if s['person'] else 'creature'
     rows = f"in {r} row{'s' if r > 1 else ''} of {c} - {n} moments of one walking step, read left to right{', top row first' if r > 1 else ''}" + (f", the last {c * r - n} place{'s' if c * r - n > 1 else ''} on the sheet left EMPTY - leave it white" if c * r > n else '')
     return (f"Image 1 is a POSE SHEET: {man} shown {n} times, {rows}. It has no {bare} - it shows only the pose and the VIEW. It is seen by a game's camera from ABOVE, "
             f"looking about {s['pitch']} degrees down - {'the top of the head and the shoulders show' if s['person'] else 'the top of its back and of its head show'}, the "
-            f"legs are a little shortened. In every one it {VIEWS[x]}. Its {limbs(s)}; the rest of it is grey. Image 2 is a {w} of a game, drawn standing - it shows WHO "
-            f"it is, not the view. Draw the {w} of image 2 {n} times - one in place of each mannequin, at that mannequin's place and size on the sheet, in exactly that "
+            f"legs are a little shortened. In every one it {VIEWS[x]}. Its {limbs(s)}; the rest of it is grey. " + (refs or f"Image 2 is a {w} of a game, drawn standing - it shows WHO "
+            f"it is, not the view. ") + f"Draw the {w} of image 2 {n} times - one in place of each mannequin, at that mannequin's place and size on the sheet, in exactly that "
             "mannequin's pose AND seen exactly as the mannequin is seen: from the same height above, turned the same way. " + pose_words(s) + sword_words(s) + own_words(s, x)
             + f"It is the same {w} in all {n}: the same colours, the same drawing style and line as image 2, the same size. NOTHING of the mannequin shows in the finished "
             f"sheet: none of its {marks(s)}, none of its smooth bare shape{', no bald head' if s['person'] else ''} - only the {w}s. Each one whole, none touching "
@@ -1147,15 +1254,25 @@ def walk_grid(s, d, root, args):
         s['pixel_ref'] = True; print('walk: drawn as design-pixel.png (the pixel design)')
     only = args.only.split(',') if args.only else s['drawn']; bad = [x for x in only if x not in s['drawn']]
     if bad: sys.exit(f'walk: --only {",".join(bad)} - the facings drawn here are {", ".join(s["drawn"])}' + (f' ({", ".join(s["mirrored"])} flipped from their pairs)' if s['mirrored'] else ''))
+    front = design_facing(s); only = sorted(only, key=lambda x: x != front)          # (the design's facing first: the others are drawn with it beside them)
     jobs = [(x, g) for x in only for g in range(sheets_of(info, x)) if args.again or not drawn_path(s, d, x, g).exists()]
     if not jobs: print('walk: every facing asked for is drawn (--again to draw anew); cut'); cut_grid(s, d); return game_json(s, d)
-    if not CP.gate(args, f'walk: {len(jobs)} OpenAI picture{"s" if len(jobs) > 1 else ""}, about ${sum(0.07 + 0.02 * (g > 0) for _, g in jobs):.2f} - '
+    T = turn_views(d) if not s['pixel'] else None
+    if T: print('walk: each facing drawn with the turnaround\'s nearest view')
+    extra = lambda x, g: (len(refs_for(s, d, x)) - 1) if T else 0
+    if not CP.gate(args, f'walk: {len(jobs)} OpenAI picture{"s" if len(jobs) > 1 else ""}, about ${sum(0.07 + 0.02 * (g > 0) + 0.02 * extra(x, g) for x, g in jobs):.2f} - '
                          + ', '.join(f'{x}' + (f' sheet {g + 1}' if sheets_of(info, x) > 1 else '') for x, g in jobs)): return
     spent = 0.0
     if s['pixel'] and (design_facing(s), 0) in jobs: (d / 'pixel-state.json').unlink(missing_ok=True)      # (the first sheet cut - the design's facing's - drawn anew: the size every sheet is brought to is its, again)
     for x, g in jobs:
-        out = drawn_path(s, d, x, g); P = pixel_prompt(s, info, x, g) if s['pixel'] else above_prompt(s, x, (info.get('sheets') or [None])[g]) + (BETWEEN_SHEET if g else '')
-        imgs = [guide_path(s, d, x, g), (pixel_ref(s, d, info['px'][x]['Z']) if s.get('pixel_ref') else None) or ds] + ([drawn_path(s, d, x, 0)] if g else [])
+        out = drawn_path(s, d, x, g)
+        if T:          # (a turnaround: the views nearest this facing, then this facing's first sheet - no other facing's sheet: a south walk given the south-east one came back turned toward it)
+            refs = refs_for(s, d, x); imgs = [guide_path(s, d, x, g)] + [f for f, _ in refs]; words = refs_words(refs)
+            if g: imgs.append(drawn_path(s, d, x, 0))
+            P = above_prompt(s, x, (info.get('sheets') or [None])[g], words) + (between_sheet(len(imgs)) if g else '')
+        else:
+            P = pixel_prompt(s, info, x, g) if s['pixel'] else above_prompt(s, x, (info.get('sheets') or [None])[g]) + (BETWEEN_SHEET if g else '')
+            imgs = [guide_path(s, d, x, g), (pixel_ref(s, d, info['px'][x]['Z']) if s.get('pixel_ref') else None) or ds] + ([drawn_path(s, d, x, 0)] if g else [])
         out.with_name(out.stem.replace('drawn', 'prompt') + '.txt').write_text(P); c = draw(f'walk {x}', P, imgs, out, f'{SHEET[0]}x{SHEET[1]}'); spent += c
         print(f'walk: {out}  ${c:.2f}')
     print(f'walk: ${spent:.2f} spent'); cut_grid(s, d); game_json(s, d)
@@ -1177,7 +1294,7 @@ def head_dy(gm, m, P):
 
 
 def cut_grid(s, d):
-    """FREE: every facing drawn cut again -> out/walk-<facing>.png (a side view's pixel art: out/walk.png), out/stand-<facing>.png, out/creature.json"""
+    """FREE: every facing drawn cut again -> out/walk-<facing>.png (a side view's pixel art: out/walk.png), out/pause-<facing>.png, out/creature.json"""
     info = json.loads((d / 'walk-guide.json').read_text()); check_guide(s, info, 'the guides', drawing=False)
     got = [x for x in s['drawn'] if all(drawn_path(s, d, x, g).exists() for g in range(sheets_of(info, x)))]
     if not got: return print('cut: no facing drawn yet - `walk`')
@@ -1188,10 +1305,13 @@ def cut_grid(s, d):
     if low: print(f'cut: {", ".join(low)} - a frame under {s["redo_below"]} overlap with the mannequin: LOOK at them; `walk --only {",".join(low)} --again` (PAID) draws them anew')
 
 
-NECK = 0.16                                   # (charpipe.py's "neck": the share of the figure's height its head and neck take - CL.rescale_head scales the head about it)
+NECK = 0.16                                   # (charpipe.py's "neck": the share of the figure's height its head and neck take - CL.rescale_head scales the head about it
+#  when no chin is found)
+CHIN = {}                                     # {facing: soles-to-chin over crown-to-soles} of the walk just cut (CL.chin_shares): the neck under the chin in a frame
+#                                               whose face is not seen - a back, a profile (cut_above sets it; empty without mediapipe)
 
 
-def even_heads(frames, k=None):
+def even_heads(frames, k=None, chin=None):
     """A PERSON'S HEADS TO ONE SIZE over a walk (CL.steady, as charpipe.py's `finish` evens a drawn character's): the image model draws each frame's head
     a little bigger or smaller (the guard from above: his head 8 % apart between frames - the user: "the head changes size too"). `k`: each frame's
     scale still to come (a row brought to the facing's size) - the heads are measured as they will be, the correction laid on the frames as they are.
@@ -1199,9 +1319,16 @@ def even_heads(frames, k=None):
     px, CL.PX = CL.PX, 1.0
     try:
         tmp = [f.resize((round(f.width * c), round(f.height * c)), Image.LANCZOS) if c != 1.0 else f for f, c in zip(frames, k or [1.0] * len(frames))]
-        _, hk = CL.steady(tmp, NECK)
-        return [CL.rescale_head(f, c, NECK) if abs(c - 1) >= 0.004 else f for f, c in zip(frames, hk)], hk
+        _, hk = CL.steady(tmp, NECK, chin)
+        return [CL.rescale_head(f, c, NECK, chin=chin) if abs(c - 1) >= 0.004 else f for f, c in zip(frames, hk)], hk
     finally: CL.PX = px
+
+
+def crown_height(m):
+    """a figure's height from its CROWN to its soles (CL._figure: what stands up off the head - bunny ears, a hat - left out). Each facing is brought to
+    the mannequin's height by it: measured to the ears' tips, a facing whose ears stood taller (a side view: both ears in a row) came out shrunk - the
+    facings 8 % apart in height (the user: "the head looks bigger from the side")"""
+    t, H = CL._figure(np.dstack([np.zeros(m.shape + (3,)), m * 255.0])); return H
 
 
 def cut_above(s, d, info, got):
@@ -1220,7 +1347,7 @@ def cut_above(s, d, info, got):
             w = Image.new('RGBA', (cw + 2 * P, ch + 2 * P), (0, 0, 0, 0)); w.paste(cut_out(c, m), (P + dx, P + dy)); fs[j] = w
             m2 = np.asarray(w)[P:P + ch, P:P + cw, 3] > 128; iou[j] = round(float((m2 & gm).sum() / max(1, (m2 | gm).sum())), 2); gms[j] = gm
             if s['sword']: hc.append(held_cover(np.asarray(guide.crop((cx, cy, cx + cw, cy + ch))), m2, max(2, round(0.012 * np.ptp(np.nonzero(gm.any(1))[0])))))
-            hs[j] = np.ptp(np.nonzero(m.any(1))[0]); gh[j] = np.ptp(np.nonzero(gm.any(1))[0])
+            hs[j] = crown_height(m); gh[j] = np.ptp(np.nonzero(gm.any(1))[0])
         ratio[x] = float(np.median(hs) / np.median(gh)); out[x] = [(f, (gx + P, gy + P)) for f in fs]; OVER[x] = iou
         # EACH ROW OF THE SHEET BROUGHT TO THE FACING'S SIZE: the image model draws one row a little larger than the other - the guard's second row 7 %
         # taller, his head jumping 10 px up mid-walk while his feet kept to the mannequin's (the user: "the legs go lower and higher")
@@ -1229,14 +1356,18 @@ def cut_above(s, d, info, got):
         #  four it rescaled a whole facing for nothing: a review, 2026-11-29)
         rall = float(np.median([hs[i] / gh[i] for i in range(n)]))
         rowk[x] = [rall / rr[row[i]] if len(rr) > 1 and abs(rall / rr[row[i]] - 1) > 0.02 else 1.0 for i in range(n)]
-        if s['person']:
-            fs, hk = even_heads(fs, rowk[x]); out[x] = [(f, (gx + P, gy + P)) for f in fs]
-            if max(hk) - min(hk) > 0.02: print(f'  {x}: heads evened - each made {[round(float(c), 2) for c in hk]} times as big')
         print(f'  {x}: moved {mv} px (across: the head over the mannequin\'s; down: the nearer foot on its); {ratio[x]:.2f}x the mannequin\'s height'
               + (f'; rows drawn {", ".join(f"{v / rall:.2f}" for _, v in sorted(rr.items()))}x that - each brought to it' if any(k != 1.0 for k in rowk[x]) else ''))
         low_overlap(s, x, iou, f'`walk --only {x} --again`')
         if hc: say_held(x, hc, f'`walk --only {x} --again`')
         GMS[x] = gms
+    if s['person']:
+        # THE NECK UNDER THE CHIN in every facing (CL.chin_shares - one whose face is not seen takes the chin's height from the others), then each walk's heads to one size
+        CHIN.clear(); CHIN.update(CL.chin_shares({x: [f for f, _ in fl] for x, fl in out.items()}))
+        if CHIN: print('  the neck under the chin: soles-to-chin ' + ', '.join(f'{x} {v:.3f}' for x, v in CHIN.items()) + ' of the height')
+        for x in out:
+            fs, hk = even_heads([f for f, _ in out[x]], rowk[x], CHIN.get(x)); out[x] = [(f, (gx + P, gy + P)) for f in fs]
+            if max(hk) - min(hk) > 0.02: print(f'  {x}: heads evened - each made {[round(float(c), 2) for c in hk]} times as big')
     if s['person'] and len(out) > 1: heads_over_facings(s, d, info, out, GMS)
     R = float(np.median(list(ratio.values()))); h0 = (lambda b: b[3] - b[1])(out[got[0]][0][0].getbbox()) * R / ratio[got[0]] * rowk[got[0]][0]; G = s['height'] / h0          # (its row's size in too: the first frame IS `height`)
     drift = {x: round(R / r, 3) for x, r in ratio.items() if abs(R / r - 1) > 0.03}
@@ -1357,9 +1488,42 @@ def cut_pixel(s, d, info, got, name='walk'):
     return res | {'_scale': info['q'] * ref}
 
 
+LEG_HEM = 0.58          # legs_to_height: from the figure's top (ears and all) down this share it is moved whole; under it, it is stretched
+LEG_SHORT = 0.024       # a frame this share of the facing's height short has its legs stretched (~10 px of 420)
+LEG_FLOAT = 0.06        # a frame whose soles are this share above the facing's usual ground is put down on it (~25 px of 420)
+
+
+def legs_to_height(s, L):
+    """WALK FRAMES DRAWN SHORT-LEGGED (the user: "why do the legs suddenly get short walking sideways" - "the diagonal left has long legs, the right
+    short"): the image model drew a frame or two of a facing - mostly its first - 5-9 % shorter, the head as big, only the legs short, and sometimes
+    off the ground (two of a Santa girl's east frames 45 px up: she floated as she walked). Each frame against the median height of its facing and
+    its mirror facing: one LEG_SHORT shorter has its legs - under LEG_HEM of it, the skirt's hem - stretched back to it, the head and body as drawn;
+    one whose soles are LEG_FLOAT above the facing's usual ground is put down on it first. `L`: {facing: [(figure cut to its box, anchor x, y)]}, changed in place"""
+    pair = dict(CP.PAIR) if s['above'] else {}; said = []
+    def rows(c):          # (the figure's own top and soles: a faint speck far off - alpha under 40 - is not its height)
+        ys = np.nonzero((np.asarray(c)[..., 3] > 40).any(1))[0]; return (int(ys[0]), int(ys[-1])) if len(ys) else (0, c.height - 1)
+    R = {x: [rows(c) for c, _, _ in fl] for x, fl in L.items()}
+    for x, fl in L.items():
+        hs = [b - t for t, b in R[x]]; pool = float(np.median(hs + [b - t for t, b in R.get(pair.get(x), [])]))
+        lows = [b - ay for (_, b), (_, _, ay) in zip(R[x], fl)]; ground = float(np.median(lows)); log = []
+        for i, ((c, ax, ay), (t, b)) in enumerate(zip(fl, R[x])):
+            h = b - t; low = b - ay; g = ground if low < ground - LEG_FLOAT * pool else low; T = max(h, pool)
+            if T - h < LEG_SHORT * pool and g == low: continue
+            T = int(round(T)); hem = t + LEG_HEM * h; b2 = t + T; H2 = c.height + (T - h)
+            a = np.asarray(c).astype(float); pre = a.copy(); pre[..., :3] *= pre[..., 3:4] / 255; y = np.arange(H2, dtype=float)
+            src = np.where(y < hem, y, np.where(y <= b2, hem + (y - hem) * (b - hem) / max(1.0, b2 - hem), b + (y - b2)))
+            yy, xx = np.meshgrid(src, np.arange(c.width, dtype=float), indexing='ij')
+            out = np.stack([ndimage.map_coordinates(pre[..., k], [yy, xx], order=1, mode='constant') for k in range(4)], -1)
+            al = out[..., 3:4]; out[..., :3] = np.where(al > 0, out[..., :3] * 255 / np.maximum(al, 1e-6), 0)
+            fl[i] = (Image.fromarray(out.clip(0, 255).astype(np.uint8)), ax, b2 - g)
+            log.append(f'{i + 1}: {h}->{T} px' + (f', put down {round(g - low)} px' if g != low else ''))
+        if log: said.append(f'{x} ({"; ".join(log)})')
+    if said: print('  legs drawn short or off the ground, stretched to the facing\'s height under the hem: ' + ', '.join(said))
+
+
 def assemble(s, d, info, fr):
     """the cut frames of every facing on ONE cell size, the ground under the figure at one point of it ("anchor"): out/walk-<facing>.png (the side view's pixel art:
-    out/walk.png), a facing flipped from its pair where the spec says "mirror"; the frame the walk stands still in, out/stand-<facing>.png (stand.png); each
+    out/walk.png), a facing flipped from its pair where the spec says "mirror"; the frame the walk stands still in, out/pause-<facing>.png (stand.png); each
     facing's step - how far ONE whole step carries it on the picture, across and down - in out/creature.json"""
     n = s['frames']; scale = fr.pop('_scale'); R_ = fr.pop('_ratio', None); L = {}
     # (what an action or the seated views drawn from above are sized by: game px a px of the mannequin's renders, and how much bigger than the bald
@@ -1370,6 +1534,7 @@ def assemble(s, d, info, fr):
         for img, (ax, ay), t in fl:
             if t != 1.0: img = img.resize((max(1, round(img.width * t)), max(1, round(img.height * t))), Image.LANCZOS); ax, ay = ax * t, ay * t
             b = img.getbbox(); L[x].append((img.crop(b), ax - b[0], ay - b[1]))
+    if s['person']: legs_to_height(s, L)
     half = max(max(ax, c.width - ax) for v in L.values() for c, ax, _ in v); up = max(ay for v in L.values() for _, _, ay in v)
     dn = max(c.height - ay for v in L.values() for c, _, ay in v); cw, ch = int(np.ceil(2 * half)) + 4, int(np.ceil(up + dn)) + 4; A = (cw / 2, up + 2)
     tag = (lambda x: f'-{x}') if s['above'] else (lambda x: '')
@@ -1384,8 +1549,13 @@ def assemble(s, d, info, fr):
         rs = [round(float((info['k'] if not s['pixel'] and 'k' in info else scale) * t_), 6) for _, _, t_ in fr[src]]          # (strip px a render px, frame by frame)
         note(d, f'walk{tag(x)}', {'cell': [cw, ch], 'n': n, 'align': 'anchor', 'anchor': [round(A[0], 1), round(A[1], 1)], 'step': st if s['above'] else st[0], 'overlap': OVER.get(src, []),
                                  **({'flipped_from': src} if src != x else {}), **({'pixel': s['pixel']} if s['pixel'] else {}), 'render_scale': rs})
+        import bodyedit as BE          # (the changes made by hand - bodyedit.py, headedit.py's heads - laid on the new cut again, as on every other move)
+        if BE.apply_edits(d, f'walk{tag(x)}'): print(f'  walk{tag(x)}: the changes made by hand (out/walk{tag(x)}-edits.json) laid on it again - out/walk{tag(x)}-cut.png is the cut without them')
         c, ax, ay = fl[info['stand']]; one = Image.new('RGBA', (cw, ch), (0, 0, 0, 0)); one.alpha_composite(c, (round(A[0] - ax), round(A[1] - ay)))
-        one.save(d / f'out/stand{tag(x)}.png', optimize=True); note(d, f'stand{tag(x)}', {'size': [cw, ch], 'align': 'anchor', 'anchor': [round(A[0], 1), round(A[1], 1)],
+        # (seen from above: out/pause-<facing>.png - the walk paused, a foot up; it was stand-<facing>.png, and an action named "stand" - the
+        #  standing still drawn, which game_json makes the idle from - wrote its strips under that same name)
+        pz = f'pause-{x}' if s['above'] else 'stand'
+        one.save(d / f'out/{pz}.png', optimize=True); note(d, pz, {'size': [cw, ch], 'align': 'anchor', 'anchor': [round(A[0], 1), round(A[1], 1)],
                                                                                         'render_scale': rs[info['stand']], 'from_frame': info['stand']})
         print(f'cut: {d / f"out/walk{tag(x)}.png"}  cell {cw}x{ch}, {n} frames, one whole step carries it {st} px' + (f' (flipped from {src})' if src != x else ''))
 
@@ -2480,7 +2650,7 @@ def lay_out_action_above(s, d, name):
     print(f'mannequin: action "{name}" - {d}/{name}-guide-<facing>-*.png: {n} moments in {len(fr)} facings. LOOK at them, then `action {name}`')
 
 
-def above_action_prompt(s, d, name, x, idx, walk_ref, first=None):
+def above_action_prompt(s, d, name, x, idx, walk_ref, first=None, refs=None):
     """an action of ONE facing seen from above, drawn on its guide (image 1) as the design (image 2) - `walk_ref`: this facing's walk already drawn (image 3);
     `first`: the image number of this facing's first sheet of the action, already drawn (a move on two sheets)"""
     a_ = s['actions'][name]; n = len(idx); c_, r_ = GRID[n]; who = WHO[s['mannequin']]
@@ -2491,8 +2661,8 @@ def above_action_prompt(s, d, name, x, idx, walk_ref, first=None):
             f"It is seen by a game's camera from ABOVE, looking about {s['pitch']} degrees down - the top of the head and the shoulders show, the legs a little shortened. "
             f"As the move begins it {FACES[x]}; it turns only where the mannequin turns - each one faces exactly as its own mannequin faces, its face where that mannequin's "
             f"eyes are. Its {LIMBS_P}; the rest of it is grey. " + held_words(s, a_) +
-            "Image 2 is a character of a game, drawn standing - it shows WHO it is, not the view. "
-            + ("Image 3 is this same character already drawn from THIS SAME VIEW, walking: how it looks from this side - its face or the back of its head, the back of "
+            (refs_words(refs) if refs else "Image 2 is a character of a game, drawn standing - it shows WHO it is, not the view. ")
+            + (f"Image {walk_ref} is this same character already drawn from THIS SAME VIEW, walking: how it looks from this side - its face or the back of its head, the back of "
                "its clothes and hair where they show - exactly so here. " if walk_ref else '') +
             f"Draw the character {n} times - one in place of each mannequin, at that mannequin's place and size on the sheet, in exactly that mannequin's pose AND seen "
             "exactly as the mannequin is seen: from the same height above, turned the same way. " + pose_words(s) +
@@ -2523,15 +2693,16 @@ def action_above(s, d, root, args, name):
                          + ', '.join(x + (f' sheet {g + 1}' if len(SH) > 1 else '') for x, g in jobs)): return
     spent = 0.0
     for x, g in jobs:
-        wr = drawn_path(s, d, x, 0) if drawn_path(s, d, x, 0).exists() else None
-        imgs = [act_guide(d, name, x, g), ds] + ([wr] if wr else []) + ([act_drawn(d, name, x, 0)] if g else [])
-        P = above_action_prompt(s, d, name, x, SH[g], wr, len(imgs) if g else None); out = act_drawn(d, name, x, g)
+        wr = drawn_path(s, d, x, 0) if drawn_path(s, d, x, 0).exists() else None; refs = refs_for(s, d, x) if turn_views(d) else None
+        imgs = [act_guide(d, name, x, g)] + ([f for f, _ in refs] if refs else [ds]) + ([wr] if wr else []); wi = len(imgs) if wr else None
+        if g: imgs.append(act_drawn(d, name, x, 0))
+        P = above_action_prompt(s, d, name, x, SH[g], wi, len(imgs) if g else None, refs); out = act_drawn(d, name, x, g)
         out.with_name(out.stem.replace('drawn', 'prompt') + '.txt').write_text(P); c = draw(f'action {name} {x}', P, imgs, out, f'{SHEET[0]}x{SHEET[1]}'); spent += c
         print(f'action: {out}  ${c:.2f}')
     print(f'action: ${spent:.2f} spent'); cut_action_above(s, d, name); game_json(s, d)
 
 
-def even_heads_move(frames, arms, gms, k):
+def even_heads_move(frames, arms, gms, k, chin=None):
     """even_heads for a move, only where the head can be measured: a frame whose mannequin holds an arm up by its head (a guard's stance, a punch, a
     fist by the face - the guide's red or blue in the top fifth of the figure) keeps its head as drawn - measured there, the fist was taken for more
     head and the head made 0.9 times as big; with the arms taken out instead, the head lost its sides and came out 1.25. At most 8 % either way"""
@@ -2539,9 +2710,9 @@ def even_heads_move(frames, arms, gms, k):
     for am, gm in zip(arms, gms):
         ys = np.nonzero(gm.any(1))[0]; P = (am.shape[0] - gm.shape[0]) // 2; top = P + ys[0]; band = am[max(0, top - 4):top + round(0.2 * np.ptp(ys))]
         near.append(bool(band.any()))
-    fs, hk = even_heads(frames, k)
+    fs, hk = even_heads(frames, k, chin)
     hk = [1.0 if nr else float(np.clip(c, 0.92, 1.08)) for c, nr in zip(hk, near)]
-    return [CL.rescale_head(f, c, NECK) if abs(c - 1) >= 0.004 else f for f, c in zip(frames, hk)], hk
+    return [CL.rescale_head(f, c, NECK, chin=chin) if abs(c - 1) >= 0.004 else f for f, c in zip(frames, hk)], hk
 
 
 def cut_action_above(s, d, name):
@@ -2554,7 +2725,7 @@ def cut_action_above(s, d, name):
     got = [x for x in s['drawn'] if all(act_drawn(d, name, x, g).exists() for g in range(len(SH)))]
     if not got: return print(f'cut: action "{name}" - no facing drawn yet (`action {name}`)')
     front = design_facing(s) if design_facing(s) in got else got[0]; got = [front] + [x for x in got if x != front]
-    out, T, OV, gms_ = {}, {}, {}, {}
+    out, T, OV, gms_, ARMS = {}, {}, {}, {}, {}
     for x in got:
         fs, t, ov, gms, hc, arms = [None] * n, [None] * n, [None] * n, [None] * n, [], [None] * n
         for gi, idx in enumerate(SH):
@@ -2572,12 +2743,15 @@ def cut_action_above(s, d, name):
                 rr.append(np.ptp(mys) / max(1, np.ptp(gys)))
             r = float(np.median(rr))          # (this picture's own size against the mannequin in it - each sheet its own)
             for j in idx: t[j] = M * R / (r * ka)
-        if s['person']:
-            fs, hk = even_heads_move(fs, arms, gms, [v / t[0] for v in t])
-            if max(hk) - min(hk) > 0.02: print(f'  {name} {x}: heads evened - each made {[round(float(c), 2) for c in hk]} times as big')
-        out[x] = [(f, (gx + P, gy + P)) for f in fs]; T[x] = t; OV[x] = ov; gms_[x] = gms
+        out[x] = [(f, (gx + P, gy + P)) for f in fs]; T[x] = t; OV[x] = ov; gms_[x] = gms; ARMS[x] = arms
         low_overlap(s, f'{name} {x}', ov, f'`action {name} --only {x} --again`')
         if hc: say_held(f'{name} {x}', hc, f'`action {name} --only {x} --again`')
+    if s['person']:
+        # the neck under the chin, the chin's height measured on THIS move's frames (a walk's soles are lower mid-stride than a standing pose's)
+        CHIN.clear(); CHIN.update(CL.chin_shares({x: [f for f, _ in fl] for x, fl in out.items()}))
+        for x in out:
+            fs, hk = even_heads_move([f for f, _ in out[x]], ARMS[x], gms_[x], [v / T[x][0] for v in T[x]], CHIN.get(x)); out[x] = [(f, (gx + P, gy + P)) for f in fs]
+            if max(hk) - min(hk) > 0.02: print(f'  {name} {x}: heads evened - each made {[round(float(c), 2) for c in hk]} times as big')
     if s['person'] and len(out) > 1: heads_over_facings(s, d, info, out, gms_)
     tk = a_.get('take')          # ("take": [k, ...] - only those of the drawn frames kept, in that order)
     keep = [int(i) for i in tk if 0 <= int(i) < n] if tk else list(range(n))
@@ -2638,16 +2812,18 @@ SIT_HEAD = {'south': "the face straight toward the viewer",
             'south-west': "the face turned to the LOWER LEFT, the way the knees point - a three-quarter view of the face, NOT turned to the right"}
 
 
-def sit_prompt(s, grp, walk_ref, first=None):
+def sit_prompt(s, grp, walk_ref, first=None, turn=False, face=False):
     who = WHO[s['mannequin']]; places = '; '.join(f'place {i + 1}: it {FACES[x]}' for i, x in enumerate(grp))
     heads = '; '.join(f'place {i + 1}: {SIT_HEAD[x]}' for i, x in enumerate(grp))
     return (f"Image 1 is a SHEET of 4 places side by side. In {'each' if len(grp) == 4 else f'the first {len(grp)}'} a plain bald MANNEQUIN of a {who} is SITTING - as on a chair "
             f"or a bench that is not drawn (it will be the game's own) - each turned another way, seen by a game's camera from ABOVE, looking about {s['pitch']} degrees down: "
             f"{places}." + (f" The other place{'s are' if 4 - len(grp) > 1 else ' is'} EMPTY - leave {'them' if 4 - len(grp) > 1 else 'it'} white." if len(grp) < 4 else '') +
-            f" It has no hair and no clothes - it shows only the pose and the view; {EYES}. Its {LIMBS_P}; the rest of it is grey. Image 2 is a character of a game, drawn "
-            "standing - it shows WHO it is, not the view or the pose. "
-            + ("Image 3 is this same character already drawn in the game, walking: exactly the same person - it shows WHO only, NOT which way anyone here "
-               "faces. " if walk_ref else '') +
+            f" It has no hair and no clothes - it shows only the pose and the view; {EYES}. Its {LIMBS_P}; the rest of it is grey. "
+            + ("Images 2, 3 and 4 are the character standing, seen by the same camera from the FRONT, from its SIDE and from BEHIND: WHO it is and how it looks from "
+               "each side - NOT the pose, NOT which way anyone here faces. " + ("Image 5 is its FACE close up - the face exactly so. " if face else '') if turn else
+               "Image 2 is a character of a game, drawn standing - it shows WHO it is, not the view or the pose. "
+               + ("Image 3 is this same character already drawn in the game, walking: exactly the same person - it shows WHO only, NOT which way anyone here "
+                  "faces. " if walk_ref else '')) +
             "Draw the character in place of each mannequin, at that mannequin's place and size, SITTING in exactly that mannequin's pose AND seen exactly as the mannequin "
             "is seen: from the same height above, turned the same way - the thighs level, the knees bent, the feet where the mannequin's feet are, the head, the shoulders and "
             "the hips where its are; the hands resting on the thighs or the lap, relaxed (where the mannequin holds a hand in the air, bring it down onto the thigh). The body "
@@ -2674,9 +2850,11 @@ def sit(s, d, root, args):
     if not CP.gate(args, f'sit: {len(jobs)} OpenAI picture{"s" if len(jobs) > 1 else ""} of four seated facings, about ${0.08 * len(jobs):.2f}'): return
     wr = drawn_path(s, d, design_facing(s), 0); wr = wr if wr.exists() else None; spent = 0.0
     for g in jobs:
-        prev = g and (d / 'sit-drawn-0.png').exists()
-        imgs = [d / f'sit-guide-{g}.png', ds] + ([wr] if wr else []) + ([d / 'sit-drawn-0.png'] if prev else [])
-        P = sit_prompt(s, info['groups'][g], wr, len(imgs) if prev else None); out = d / f'sit-drawn-{g}.png'
+        prev = g and (d / 'sit-drawn-0.png').exists(); T = turn_views(d)
+        if T: imgs = [d / f'sit-guide-{g}.png'] + [T[v] for v in TURN] + ([Path(s['face'])] if s.get('face') else [])          # (the turnaround's three views)
+        else: imgs = [d / f'sit-guide-{g}.png', ds] + ([wr] if wr else [])
+        imgs += [d / 'sit-drawn-0.png'] if prev else []
+        P = sit_prompt(s, info['groups'][g], wr, len(imgs) if prev else None, bool(T), bool(s.get('face'))); out = d / f'sit-drawn-{g}.png'
         (d / f'sit-prompt-{g}.txt').write_text(P); c = draw('sit', P, imgs, out, f'{SHEET[0]}x{SHEET[1]}'); spent += c; print(f'sit: {out}  ${c:.2f}')
     print(f'sit: ${spent:.2f} spent'); cut_sit(s, d); game_json(s, d)
 
@@ -2832,8 +3010,8 @@ def heads_over_facings(s, d, info, out_frames, guides):
     """A PERSON'S HEAD ONE SIZE IN EVERY FACING (charpipe.py's even_heads, on the mannequin): each facing's head against the mannequin's in the same
     frames (the square root of the area in the band under the crown, heights matched - hair makes it more than the bald mannequin's in every facing
     alike), brought to the facings' middle, at most 10 %. -> {facing: factor} applied"""
-    def area(m):
-        ys = np.nonzero(m.any(1))[0]; t, H = ys[0], ys[-1] - ys[0]; return m[t:t + int(0.13 * H)].sum(), H
+    def area(m):          # (from the crown - CL._figure leaves out what stands up off the head: bunny ears, a hat's crown - as the bald mannequin has none)
+        t, H = CL._figure(np.dstack([np.zeros(m.shape + (3,)), m * 255.0])); return m[t:t + int(0.13 * H)].sum(), H
     r = {}
     for x, fl in out_frames.items():
         v = []
@@ -2842,9 +3020,35 @@ def heads_over_facings(s, d, info, out_frames, guides):
         r[x] = float(np.median(v))
     if len(r) < 2: return {}
     mid = float(np.median(list(r.values()))); fix = {x: float(np.clip(mid / v, 0.9, 1.1)) for x, v in r.items() if abs(mid / v - 1) > 0.02}
-    for x, c in fix.items(): out_frames[x] = [(CL.rescale_head(f, c, NECK), a_) for f, a_ in out_frames[x]]
+    for x, c in fix.items(): out_frames[x] = [(CL.rescale_head(f, c, NECK, chin=CHIN.get(x)), a_) for f, a_ in out_frames[x]]
     if fix: print('  heads to one size over the facings: ' + ', '.join(f'{x} x{c:.2f}' for x, c in fix.items()))
     return fix
+
+
+def idle_from_action(s, o, meta):
+    """THE STANDING STILL, DRAWN (seen from above): the walk's paused frame has a foot up - the user: "the standing pose is not used when she stands".
+    With an action named as the spec's "idle_from" (default "stand": both feet down, arms at the sides - `"actions": {"stand": {"between": ["idle",
+    "idle"], "frames": 3, "words": "standing still, relaxed, both feet on the ground, arms at the sides"}}`), its middle frame is laid on the walk's
+    cell by the anchors -> out/idle-<facing>.png, the idle (and its shadow) in character.json. Made again on every export, so bodyedit.py's save (which
+    runs this) no longer drops it. bodyedit.py lists each as a move of its own ("idle-<facing>", its changes in out/idle-<facing>-edits.json); and a
+    change of shape made on the facing's walk for every frame (a box, a polygon, the whole size - not an erasing, which is a frame's own) is laid on
+    its standing picture too, unless the change says "idle": false"""
+    import bodyedit as BE
+    name = s.get('idle_from', 'stand'); a = (meta.get('actions') or {}).get(name)
+    if not a or 'frame' not in meta: return
+    W, H = meta['frame']; ax, ay = meta['anchor']; w, h = a['frame']; sx, sy = a['anchor']; mid = a['frames'] // 2
+    dx, dy = round(ax * W - sx * w), round(ay * H - sy * h); done = []
+    for x, f in a['strips'].items():
+        c = Image.open(o / f).convert('RGBA').crop((mid * w, 0, (mid + 1) * w, h)); im = Image.new('RGBA', (W, H), (0, 0, 0, 0)); im.paste(c, (dx, dy), c)
+        if (o / f'walk-{x}-edits.json').exists():
+            for op in BE.load_ops(o.parent, f'walk-{x}'):
+                if op.get('frame', 'all') == 'all' and not op.get('erase') and op.get('idle', True): im = BE.apply_op(im, op, ay * H, None, ax * W)
+        im.save(o / f'idle-{x}.png', optimize=True); note(o.parent, f'idle-{x}', {'cell': [W, H], 'n': 1, 'align': 'anchor', 'anchor': [round(ax * W, 1), round(ay * H, 1)]})
+        (o / f'idle-{x}-cut.png').unlink(missing_ok=True); BE.apply_edits(o.parent, f'idle-{x}')
+        meta.setdefault('idle', {})[x] = f'idle-{x}.png'; done.append(x)
+        sh = (a.get('shadows') or {}).get(x)
+        if sh: e = dict(sh[min(mid, len(sh) - 1)]); e['offset'] = [e['offset'][0] + dx, e['offset'][1] + dy]; meta['shadows'].setdefault('idle', {})[x] = e
+    if done: print(f'  idle: the "{name}" action\'s frame {mid + 1} in {len(done)} facings (out/idle-<facing>.png) - standing, both feet down')
 
 
 def game_json(s, d):
@@ -2873,7 +3077,7 @@ def game_json(s, d):
     if s['above']:
         fits = {}
         for x in s['dirs']:
-            w, st = j.get(f'walk-{x}'), j.get(f'stand-{x}')
+            w, st = j.get(f'walk-{x}'), j.get(f'pause-{x}')
             if not (w and (o / f'walk-{x}.png').exists()): continue
             src = w.get('flipped_from'); fit = fits.setdefault(src or x, shadow_fit(d, src or x))          # (the light is the world's: a facing flipped from its
             # pair casts its flipped drawing the same way on the picture as its pair does)
@@ -2882,9 +3086,14 @@ def game_json(s, d):
             # own 3D shadow it gets the same big-sun shadow as its pair, where the cast one was a different kind - a review, 2026-11-29)
             sh = shadows(Image.open(o / f'walk-{x}.png').convert('RGBA'), w['cell'], w['anchor'], w['n'], fit, f'walk-{x}', rr)
             if sh: meta['shadows']['walk'][x] = sh
-            if st and (o / f'stand-{x}.png').exists():
+            if st and st.get('from_frame') is not None and st.get('size') == w['cell'] and st.get('anchor') == w['anchor']:
+                # (the walk paused IS one of its frames: taken from the strip as it is now, so what was changed on that frame by hand - bodyedit.py,
+                #  headedit.py's head - shows standing too; cut from the frames before the changes, the standing head stayed the old size)
+                k_ = int(st['from_frame']); cw_, ch_ = w['cell']
+                Image.open(o / f'walk-{x}.png').convert('RGBA').crop((k_ * cw_, 0, (k_ + 1) * cw_, ch_)).save(o / f'pause-{x}.png', optimize=True)
+            if st and (o / f'pause-{x}.png').exists():
                 ri = None if st.get('render_scale') is None else rens(x, [st.get('from_frame', 0)], [st['render_scale']])
-                meta['idle'] = {**meta.get('idle', {}), x: f'stand-{x}.png'}; sh = shadows(Image.open(o / f'stand-{x}.png').convert('RGBA'), st['size'], st['anchor'], 1, fit, f'idle-{x}', ri)
+                meta['idle'] = {**meta.get('idle', {}), x: f'pause-{x}.png'}; sh = shadows(Image.open(o / f'pause-{x}.png').convert('RGBA'), st['size'], st['anchor'], 1, fit, f'idle-{x}', ri)
                 if sh: meta['shadows']['idle'][x] = sh[0]
         # EACH ACTION IN EVERY FACING (cut_action_above), on a cell of its own, the mannequin's 3D shadow under each frame as under the walk's
         for name in s['actions']:
@@ -2906,6 +3115,7 @@ def game_json(s, d):
                 sh = shadows(im, a['cell'], a['anchor'], len(pl_), fit, f'{name}-{x}', rr)
                 if sh: v['shadows'][x] = sh
             if v['strips']: meta.setdefault('actions', {})[name] = v
+        idle_from_action(s, o, meta)
         # THE SEATED VIEWS (cut_sit): one frame a facing at the walk's scale, in a box of their own, the seat's point on each - put that on the chair's seat
         # (charpipe.py's "sit", so export.py packs it); under each the seated mannequin's 3D shadow
         sits = [x for x in s['dirs'] if (d / f'frames/sit-{x}.png').exists()]
@@ -2989,6 +3199,12 @@ def game_json(s, d):
                                             fire=[{'frame': k_, 'at': [round(fr[0] - p[0] - pl, 1), round(p[1] + pt, 1)]} for k_, p in fire])}
             meta.setdefault('actions', {})[name] = v
     if 'walk' not in meta and not meta.get('actions'): return
+    # "SOLE": the row of the soles, a share of the frame's height (the standing picture's lowest painted row + 3 px, from the front if there is one). "anchor"
+    # is the 3D ground under the mannequin's middle - a few px ABOVE the soles; a face or a height measured to the anchor came out ~10 % off
+    idle = meta.get('idle') or {}; f_ = idle.get('south') or next(iter(idle.values()), None)
+    if f_ and 'frame' in meta and (o / f_).exists():
+        ys = np.nonzero((np.asarray(Image.open(o / f_).convert('RGBA'))[..., 3] > 100).any(1))[0]
+        if len(ys): meta['sole'] = round(min(ys[-1] + 3, meta['frame'][1]) / meta['frame'][1], 4)
     for f in (o / 'shadows').glob('*.png'):
         if f'shadows/{f.name}' not in shp: f.unlink()          # (the shadows of an earlier cut that this one has no frame for)
     (o / 'character.json').write_text(json.dumps(meta, indent=1))
