@@ -25,8 +25,8 @@
       "name": "playwright-mcp",
       "displayName": "Playwright MCP",
       "source": "./plugins/playwright-mcp",
-      "description": "Playwright MCP server (headless Chromium) for browsing and testing pages",
-      "version": "0.1.0"
+      "description": "Playwright MCP server (headless Chromium) for browsing and testing pages; starts with Node, so it also runs on Windows",
+      "version": "0.2.0"
     },
     {
       "name": "context7",
