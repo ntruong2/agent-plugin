@@ -29,7 +29,7 @@ Marketplace Claude Code `agent-plugin` gồm 11 plugin:
 - Skill `game-assets` (Meowa) gọi `https://api.meowa.ai`, key từ biến môi trường `MEOWART_API_KEY`; cần Python `requests` và `Pillow`.
 - Plugin `pixellab`: MCP `https://api.pixellab.ai/mcp`, token từ biến môi trường `PIXELLAB_API_KEY`.
 - Plugin `context7`: MCP từ xa `https://mcp.context7.com/mcp` của Upstash, không cần key (có giới hạn lượt gọi).
-- Plugin `playwright-mcp`: `@playwright/mcp@0.0.83` qua `npx`, trình duyệt headless.
+- Plugin `playwright-mcp`: `@playwright/mcp@0.0.83` qua `npx`, trình duyệt headless; script khởi động bằng Node (cần Node ≥ 18) nên chạy được cả trên Windows, không cần bash.
 - Hai MCP là plugin riêng để bật, tắt và cập nhật độc lập; Agent Plugin chỉ còn hook cài đặt.
 - Nguồn và giấy phép: [THIRD_PARTY.md](THIRD_PARTY.md).
 

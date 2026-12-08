@@ -15,7 +15,7 @@ changes reach every session within a day, without review here.
 Fetched at runtime:
 
 - [`@playwright/mcp`](https://github.com/microsoft/playwright-mcp) `0.0.83` (Apache-2.0), started by
-  `plugins/playwright-mcp/scripts/playwright-mcp.sh` (plugin `playwright-mcp`) through `npx`; the setup hook of
+  `plugins/playwright-mcp/scripts/playwright-mcp.mjs` (plugin `playwright-mcp`, run by Node so it works on Windows too) through `npx`; the setup hook of
   `agent-plugin` uses the same version to install Chromium.
 - PyPI packages `pillow`, `numpy`, `scipy`, `resvg-py` and each repo's own npm dependencies,
   installed by the SessionStart hook in cloud sessions only.

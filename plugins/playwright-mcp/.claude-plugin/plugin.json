@@ -1,8 +1,8 @@
 {
   "name": "playwright-mcp",
   "displayName": "Playwright MCP",
-  "version": "0.1.0",
-  "description": "Playwright MCP server (@playwright/mcp, headless Chromium) for browsing and testing pages",
+  "version": "0.2.0",
+  "description": "Playwright MCP server (@playwright/mcp, headless Chromium) for browsing and testing pages; starts with Node, so it also runs on Windows",
   "author": {
     "name": "ntruong2"
   }
