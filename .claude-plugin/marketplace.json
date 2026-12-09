@@ -138,7 +138,7 @@
       "source": {
         "source": "github",
         "repo": "microsoft/playwright",
-        "sha": "e1b5fc9cb6fead8d494ecfa5a2557a72c5dd76f3"
+        "sha": "7d9d45066003a048d0de089baded33a7d7bdbe96"
       },
       "strict": false,
       "skills": [
@@ -161,7 +161,7 @@
       "source": {
         "source": "github",
         "repo": "Meowa-AI/meowa-skills",
-        "sha": "7687064479bbecea96eb9feaced422d1edae5a55"
+        "sha": "b6756a854e277ebbac2cd752c9acfe29b13d6fbe"
       },
       "strict": false,
       "skills": [
@@ -173,7 +173,7 @@
       "name": "img2threejs",
       "displayName": "img2threejs",
       "source": "./plugins/img2threejs",
-      "version": "0.1.1",
+      "version": "0.1.2",
       "description": "img2threejs skill: reference image to procedural Three.js model (img2threejs/img2threejs, Apache-2.0), copied into this repo and synced daily"
     },
     {
