@@ -337,11 +337,12 @@ def draw(spec, d, args):
     est = sum((2600 if vd == vs[0][1] else 3900) * PRICE['image_in'] + 450 * PRICE['text_in'] + out_tok * PRICE['image_out'] for _, vd in todo)
     manual = os.environ.get('SPRITECAST_DRAW') == 'manual'          # drawn by hand in the ChatGPT app (manualdraw.py): no key, nothing spent, nothing to confirm
     key = os.environ.get('OPENAI_API_KEY')
+    if os.environ.get('SPRITECAST_DRAW') == 'nanobanana': model, key = 'gemini-nano-banana-3 (2K)', os.environ.get('GEMINI_API_KEY'); est = 0.065 * len(todo)
     if manual: print(f'draw: {len(todo)} view(s), by hand in the ChatGPT app - nothing spent')
     else:
         print(f'draw: {len(todo)} view(s), {model}, quality {quality}, about ${est:.2f}')
         if not args.yes: return print('draw: not spent — run again with --yes')
-        if not key: sys.exit('draw: set OPENAI_API_KEY (or SPRITECAST_DRAW=manual to draw it yourself in the ChatGPT app)')
+        if not key: sys.exit('draw: set ' + ('GEMINI_API_KEY' if os.environ.get('SPRITECAST_DRAW') == 'nanobanana' else 'OPENAI_API_KEY') + ' (or SPRITECAST_DRAW=manual to draw it yourself in the ChatGPT app)')
     for t, vd in todo:                                                         # the first view first: the others follow its drawing
         ref = vs[0][1] / 'drawn.png' if vd != vs[0][1] else None
         if ref is not None and not ref.exists(): sys.exit('draw: the first view has no drawing yet')
@@ -356,6 +357,8 @@ def draw_one(spec, d, args, model, quality, key, ref):
     fields = {'model': model, 'prompt': prompt(spec, first=bool(ref), yaw=yaw), 'size': size, 'quality': quality, 'background': 'opaque', 'output_format': 'png', 'n': '1'}
     if os.environ.get('SPRITECAST_DRAW') == 'manual':
         import manualdraw; manualdraw.draw(fields['prompt'], imgs, out, size); return print(f'draw: {out}  (drawn by hand)')
+    if os.environ.get('SPRITECAST_DRAW') == 'nanobanana':          # Google's Nano Banana 3 (GEMINI_API_KEY): charpipe.gemini
+        import charpipe; t = time.time(); c = charpipe.gemini(fields['prompt'], imgs, out, size); return print(f'draw: {out}  Nano Banana 3 ({time.time() - t:.0f} s, ${c:.3f})')
     b = uuid.uuid4().hex; body = b''
     for k, v in fields.items(): body += f'--{b}\r\nContent-Disposition: form-data; name="{k}"\r\n\r\n{v}\r\n'.encode()
     for p in imgs:

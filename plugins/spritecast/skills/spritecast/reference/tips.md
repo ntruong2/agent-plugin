@@ -37,6 +37,40 @@ Learned making a few hundred props for an isometric life-sim.
     the first half's arm, twice running - and pixel art no better (a heavier outline, black hair a little brown). That arm has
     not been drawn again with 2.6 since: if a second sheet copies the first one's arm, draw that sheet with 2.5 and compare.
   - The checks' thresholds were tuned on 2.5's drawings. Nothing has shown them wrong for 2.6, and nothing has been measured.
+- **Google's Nano Banana 3 - an option, not the default: gpt-image-2.6 is still better** (the user, 2026-12-09: people say Nano Banana 3
+  is better; tried, no grounds for it). Do not switch to it unless the user asks. (`SPRITECAST_DRAW=nanobanana`, `GEMINI_API_KEY`; `SPRITECAST_NB_SIZE` 1K | 2K | 4K, 2K by default): every
+  drawing that goes through charpipe.gpt (charpipe, creature, pixelart, proppixel, propanim) and isoprop - the same prompt and pictures,
+  drawn at 2K in the nearest of its shapes and brought to the size asked. About $0.06 a 2K sheet (its thinking is billed too: one sheet
+  came to $0.15), so not cheaper than OpenAI. What was tried (2026-12-09, the rain girl, one run each):
+  - **Painted, on the mannequin** (side walk Lv 1/5/10, the turnaround from above): as good as gpt-image-2.6 - the same overlap with the
+    guide (sheet middles within 30-36 px, gpt 35-36), sizes steadier across a sheet, crisper lines at 2K. The turnaround's side view
+    hung the umbrella oddly.
+  - **The rest of the README's first picture** (2026-12-09): the fight on the mannequin (ready, slash, combo, shoot, dash - six sheets)
+    followed the mannequin closer than gpt (overlap 0.69-0.78 against 0.53-0.79 on most frames; one combo frame posed otherwise); the
+    student's 8-direction walk from her Tripo model was as good on every FIRST sheet (0.94-0.99) but worse on SECOND sheets - the ones
+    drawn with the first beside them: north-east 0.52-0.73 (a knock-kneed step), south-west drawn ~1.3x too big (0.43), gpt 0.89-0.97.
+  - **Its weak point everywhere: a sheet drawn with an earlier sheet beside it.** Over the mannequin as pixel art it copied the first
+    sheet; at 64 px it muddled the second; in the 8-direction walk it changed size or step on the second. The first sheets were good.
+  - **Pixel art on the mannequin** (96, two sheets): the second sheet COPIED the first (given beside it) instead of its own guide - the
+    umbrella never swung forward (held thing 0.44-0.59 where the 3D has it, gpt 0.92-1.0) - and drawn 1.17x the guide, feet cut. Not for
+    pixel art on the mannequin.
+  - **Pixel art from the character's own 3D model** (pixelart.py, the Tripo rain girl at 96, south-east and east, five sheets): good -
+    each sheet followed its own render (the second sheets did not copy the first), overlap with the renders 0.83-0.94, squares 8.0-8.3
+    px as asked, a softer dark-blue outline than gpt's near-black. So with either model: pixel art from the character's own 3D model.
+    Once it drew the far arm the body hides in the render reaching forward in front of the coat (two frames of the second south-east
+    sheet); pixelart's prompt now says an arm or hand a cell does not show is not drawn, and that sheet drawn again kept it hidden
+    (overlap 0.84 -> 0.94).
+  - **At 64 px it is worse than gpt** (the same rain girl, and the chibi rain_chibi; south-east and east): the rain girl's second
+    south-east sheet drew the hidden arm reaching forward again even with the new words, legs muddled, a face turned to the viewer
+    (overlap 0.68-0.79, gpt 0.83-0.87); the chibi's east sheets turned the face toward the viewer instead of the profile the render has
+    (0.67-0.79, gpt 0.83-0.92). Its south-east sheets were fine. So: Nano Banana 3 for pixel art at 96 and over; gpt for 64 and the
+    sizes made from it (32, 48).
+  - **The user's verdict: pixel art stays with gpt** ("for pixel art gpt is still better", 2026-12-09). pixelart.py draws with OpenAI
+    even when SPRITECAST_DRAW=nanobanana is set (it says so); SPRITECAST_PIXEL_NB=1 uses Nano Banana 3 anyway.
+    Last tried on the four chibis of the README's first picture (--body 68, south-east): it follows the renders as well or better
+    (overlap 0.82-0.96 against gpt's 0.83-0.92), but "it has no pixel-art feel; gpt has it" (the user) - grainy, mottled clusters (a
+    knight's armour in grey specks), a faint outline that loses the silhouette, where gpt lays big flat clusters and a bold outline.
+  - **Alone, with no guide** (a design and "an 8-frame walk"): the facing wanders and the poses repeat - the same failure as GPT alone.
 
 ## Scenery for a side-scrolling game (a castle wall, a house front)
 Learned on the castle wall of the side-view example game; the user turned down the first three tries.

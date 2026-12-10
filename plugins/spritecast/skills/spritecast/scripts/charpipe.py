@@ -41,7 +41,7 @@ own rigged model as "rig_glb").
 Look at each paid step's input before running it (the turnaround before `3d`; the renders before `draw`). Keys in the environment:
 OPENAI_API_KEY and TRIPO_API_KEY (MESHY_API_KEY only with "modeler": "meshy"). Files go to <the spec's folder>/<name>/.
 """
-import argparse, base64, functools, json, os, re, shutil, sys, time, urllib.error, urllib.request, uuid
+import argparse, base64, functools, io, json, math, os, re, shutil, sys, time, urllib.error, urllib.request, uuid
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent)); import browser as BROWSER  # noqa: E402
@@ -182,6 +182,7 @@ def need(var):
 
 
 def gate(args, what):
+    if os.environ.get('SPRITECAST_DRAW') == 'nanobanana': what = what.replace('OpenAI', 'Nano Banana 3')          # (the prices said are OpenAI's: about the same, ~$0.06 a 2K sheet)
     print(what)
     if not args.yes: print('not spent - run again with --yes'); return False
     return True
@@ -192,9 +193,42 @@ class Refused(Exception):
     """OpenAI's safety check turned a picture down three times running (it does now and then, at random, on legs and short skirts)"""
 
 
+NB_RATIOS = {'1:1': 1, '3:2': 1.5, '2:3': 2 / 3, '4:3': 4 / 3, '3:4': 0.75, '16:9': 16 / 9, '9:16': 9 / 16, '5:4': 1.25, '4:5': 0.8}
+NB_PRICE = {'in': 1.5e-6, 'think': 7.5e-6, 'image_out': 30e-6}          # gemini-nano-banana-3, standard tier (2026-12)
+
+
+def gemini(prompt, imgs, out, size):
+    """one picture from Google's Nano Banana 3 (SPRITECAST_DRAW=nanobanana; GEMINI_API_KEY): the same prompt and pictures as OpenAI's, drawn at 2K
+    (SPRITECAST_NB_SIZE: 1K | 2K | 4K) in the nearest of its shapes, then brought to the size asked - the guides' cells are where they were"""
+    key = need('GEMINI_API_KEY'); w, h = map(int, size.split('x'))
+    ar = min(NB_RATIOS, key=lambda r: abs(math.log(NB_RATIOS[r] * h / w)))
+    parts = [{'text': prompt}] + [{'inline_data': {'mime_type': 'image/png', 'data': base64.b64encode(Path(p).read_bytes()).decode()}} for p in imgs]
+    body = json.dumps({'contents': [{'role': 'user', 'parts': parts}],
+                       'generationConfig': {'responseModalities': ['IMAGE'], 'imageConfig': {'aspectRatio': ar, 'imageSize': os.environ.get('SPRITECAST_NB_SIZE', '2K')}}}).encode()
+    model = os.environ.get('SPRITECAST_NB_MODEL', 'gemini-nano-banana-3')
+    req = urllib.request.Request(f'https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent', data=body,
+                                 headers={'Content-Type': 'application/json', 'x-goog-api-key': key})
+    for attempt in range(4):
+        try: j = json.load(urllib.request.urlopen(req, timeout=600))
+        except urllib.error.HTTPError as e:
+            msg = e.read()[:300].decode(errors='replace')
+            if e.code in (429, 500, 502, 503, 504) and attempt < 3: time.sleep(15 * (attempt + 1)); continue
+            sys.exit(f'Gemini HTTP {e.code} {msg}')
+        got = [p.get('inlineData') or p.get('inline_data') for c in j.get('candidates', []) for p in (c.get('content') or {}).get('parts', [])
+               if 'inlineData' in p or 'inline_data' in p]
+        if got: break
+        why = ', '.join(c.get('finishReason', '?') for c in j.get('candidates', [])) or str(j.get('promptFeedback', {}).get('blockReason', '?'))
+        if attempt < 2: print(f'  {Path(out).name}: no picture from Gemini ({why}) - asking again', flush=True); time.sleep(5); continue
+        raise Refused(why)
+    Image.open(io.BytesIO(base64.b64decode(got[0]['data']))).convert('RGB').resize((w, h), Image.LANCZOS).save(out)
+    u = j.get('usageMetadata', {})
+    return u.get('promptTokenCount', 0) * NB_PRICE['in'] + u.get('candidatesTokenCount', 0) * NB_PRICE['image_out'] + u.get('thoughtsTokenCount', 0) * NB_PRICE['think']
+
+
 def gpt(prompt, imgs, out, size):
     if os.environ.get('SPRITECAST_DRAW') == 'manual':            # drawn by hand in the ChatGPT app: no key, nothing spent (manualdraw.py)
         import manualdraw; return manualdraw.draw(prompt, imgs, out, size)
+    if os.environ.get('SPRITECAST_DRAW') == 'nanobanana': return gemini(prompt, imgs, out, size)          # Google's Nano Banana 3 instead of OpenAI
     key = need('OPENAI_API_KEY'); model = os.environ.get('SPRITECAST_MODEL', 'gpt-image-2.6-sunburst')
     fields = {'model': model, 'prompt': prompt, 'size': size, 'quality': os.environ.get('SPRITECAST_QUALITY', 'high'), 'background': 'opaque',
               'output_format': 'png', 'n': '1'}

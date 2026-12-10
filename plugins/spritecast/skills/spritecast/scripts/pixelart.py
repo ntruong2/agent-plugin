@@ -47,6 +47,9 @@ HERE = Path(__file__).resolve().parent; REPO = HERE
 ap = argparse.ArgumentParser(); ap.add_argument('spec', nargs='?'); ap.add_argument('--px', type=int, default=96); ap.add_argument('--body', type=int, default=None); ap.add_argument('--clips', default='walk')
 ap.add_argument('--dirs', default=''); ap.add_argument('--yes', action='store_true'); ap.add_argument('--again', default=''); ap.add_argument('--partial', action='store_true'); ap.add_argument('--no-face-detail', action='store_true'); ap.add_argument('--no-outline', action='store_true'); ap.add_argument('--redraw', action='store_true'); ap.add_argument('--cut', choices=['white', 'ai'], default=None); ap.add_argument('--colours', type=int, default=0); ap.add_argument('--palette', default=''); ap.add_argument('--held-as-drawn', action='store_true'); ap.add_argument('--keep-specks', action='store_true'); ap.add_argument('--manual', action='store_true'); A = ap.parse_args()
 if A.manual: import os as _os; _os.environ['SPRITECAST_DRAW'] = 'manual'; A.yes = True      # drawn by hand in the ChatGPT app: nothing to pay, so nothing to confirm
+import os as _os
+if _os.environ.get('SPRITECAST_DRAW') == 'nanobanana' and _os.environ.get('SPRITECAST_PIXEL_NB') != '1':          # (the user, 2026-12-09: "for pixel art gpt is still better")
+    del _os.environ['SPRITECAST_DRAW']; print('pixelart: drawn with OpenAI, not Nano Banana 3 - gpt is still the better pixel artist (SPRITECAST_PIXEL_NB=1 to use Nano Banana 3 anyway)')
 if A.palette == 'list': sys.path.insert(0, str(Path(__file__).resolve().parent)); import pixelkit as P_; P_.show_palettes(); sys.exit()
 if not A.spec: ap.error('the character\'s spec (CHAR.json) is wanted')
 if A.colours and A.colours < 8: sys.exit('--colours: 8 at least (an outline, two tones of hair, of skin, of each cloth: under that the face goes)')
@@ -326,7 +329,9 @@ def body_sheet(clip, dr, g):
            "exactly where THAT cell shows it. A cell that shows the figure standing with the arms down - before the move, or after it "
            "is over - is drawn standing with the arms down, not in the middle of the move.\n") +
         "Keep the sheet exactly as it is: the same cells, each figure at exactly the same position, size and pose - the same pixels "
-        "covered, the legs, the stride and the arms exactly as each cell shows; nothing added between the cells, no borders, no numbers. "
+        "covered, the legs, the stride and the arms exactly as each cell shows; an arm or hand a cell does NOT show (behind the body) is not drawn - "
+        "never one swung out in front of the body where the cell has none; nothing added between "          # (Nano Banana 3, 2026-12-09: the far arm the body hides drawn reaching forward)
+        "the cells, no borders, no numbers. "
         f"The same person in every cell. THE HEAD in every cell: {CP.head_words(dr) if clip == 'walk' else 'turned and tilted exactly as each cell shows it (bowed where it is bowed) - ' + CP.head_words(dr)}.\n"
         + held_words(clip, dr, idx)
         # (the action's "frame_words" - what the render cannot say, frame by frame - as the illustrated sheets have them: a hand on the

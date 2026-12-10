@@ -37,7 +37,7 @@ below and read its reference file before the first step** - this file says what 
    for; its last line `PYTHON=<path>` is the interpreter for every script. "not ready": say in a line what is missing and run it again
    with `--fix` (a venv in ~/.cache/spritecast/, ~10 s). No Chrome or Edge: ask first, then `--fix --browser` (Playwright's Chromium,
    ~150 MB). For characters and creatures add `--characters` (the 224 MB cut-out model, once).
-2. Keys: `OPENAI_API_KEY` for every drawing; `TRIPO_API_KEY` only for a 3D model - a walking character's model and rig, a prop's
+2. Keys: `OPENAI_API_KEY` for every drawing (or `GEMINI_API_KEY` with `SPRITECAST_DRAW=nanobanana`: Google's Nano Banana 3 - only when the user asks for it; see reference/tips.md); `TRIPO_API_KEY` only for a 3D model - a walking character's model and rig, a prop's
    detailed model (not for props from blocks, standing people or `creature.py`). They come from the plugin's settings (`/plugin` →
    SpriteCast; a session-start hook hands them to the scripts), else from the environment. Missing: tell the user to put it in the
    plugin's settings and restart Claude Code. Never ask for a key in the chat, never write one into a file, never print one.
