@@ -12,7 +12,7 @@
       "displayName": "Agent Plugin",
       "source": "./plugins/agent-plugin",
       "description": "Setup hook (tools for the skills in cloud sessions) and the paid-call policy",
-      "version": "0.8.1"
+      "version": "0.8.2"
     },
     {
       "name": "pixellab",
@@ -26,7 +26,7 @@
       "displayName": "Playwright MCP",
       "source": "./plugins/playwright-mcp",
       "description": "Playwright MCP server (headless Chromium) for browsing and testing pages; starts with Node, so it also runs on Windows",
-      "version": "0.2.0"
+      "version": "0.2.1"
     },
     {
       "name": "context7",

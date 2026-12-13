@@ -21,7 +21,7 @@ fi
 if [ "${NEED_PW:-0}" = 1 ]; then
   deps=()
   if [ "$(id -u)" = 0 ] && command -v apt-get >/dev/null 2>&1; then deps=(--with-deps); fi
-  if (cd / && npx -y -p "@playwright/mcp@${AGENT_PLUGIN_PLAYWRIGHT_MCP_VERSION:-0.0.83}" playwright install ${deps[@]+"${deps[@]}"} chromium); then
+  if (cd / && npx -y -p "@playwright/mcp@${AGENT_PLUGIN_PLAYWRIGHT_MCP_VERSION:-0.0.87}" playwright install ${deps[@]+"${deps[@]}"} chromium); then
     summary="$summary playwright:ok"
   else summary="$summary playwright:FAILED"; fi
 fi
