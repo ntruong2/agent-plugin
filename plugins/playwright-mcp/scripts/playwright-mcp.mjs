@@ -8,7 +8,7 @@ import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 
 const env = process.env;
-const version = env.AGENT_PLUGIN_PLAYWRIGHT_MCP_VERSION || "0.0.83";
+const version = env.AGENT_PLUGIN_PLAYWRIGHT_MCP_VERSION || "0.0.87";
 const out = join(env.XDG_CACHE_HOME || join(homedir(), ".cache"), "agent-plugin", "playwright-mcp");
 try { mkdirSync(out, { recursive: true }); } catch {}
 
