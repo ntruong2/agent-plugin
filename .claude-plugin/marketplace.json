@@ -50,7 +50,7 @@
       "source": {
         "source": "github",
         "repo": "gamedev-skills/awesome-gamedev-agent-skills",
-        "sha": "5e8c07b9b0298fc565b7336cc5f6e4f2fe655509"
+        "sha": "d929391f9a12682101db3dc0e1bb4284d3cc6fc5"
       },
       "strict": false,
       "skills": [
@@ -161,7 +161,7 @@
       "source": {
         "source": "github",
         "repo": "Meowa-AI/meowa-skills",
-        "sha": "85a39bb09c55032c331a4b721b1f65fa14e2928a"
+        "sha": "e3dcb46e85394cb9ebca9dc748b75f8ef8496c21"
       },
       "strict": false,
       "skills": [
@@ -173,7 +173,7 @@
       "name": "img2threejs",
       "displayName": "img2threejs",
       "source": "./plugins/img2threejs",
-      "version": "0.1.3",
+      "version": "0.1.4",
       "description": "img2threejs skill: reference image to procedural Three.js model (img2threejs/img2threejs, Apache-2.0), copied into this repo and synced daily"
     },
     {
