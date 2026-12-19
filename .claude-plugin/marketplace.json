@@ -161,7 +161,7 @@
       "source": {
         "source": "github",
         "repo": "Meowa-AI/meowa-skills",
-        "sha": "59b0730db85e8d98ccfa06c5c6933fe927dfbef4"
+        "sha": "7a5034078e92a723a4fb2e09cf2744e2c04cfd8b"
       },
       "strict": false,
       "skills": [
@@ -173,7 +173,7 @@
       "name": "img2threejs",
       "displayName": "img2threejs",
       "source": "./plugins/img2threejs",
-      "version": "0.1.4",
+      "version": "0.1.5",
       "description": "img2threejs skill: reference image to procedural Three.js model (img2threejs/img2threejs, Apache-2.0), copied into this repo and synced daily"
     },
     {
