@@ -12,7 +12,7 @@
       "displayName": "Agent Plugin",
       "source": "./plugins/agent-plugin",
       "description": "Setup hook (tools for the skills in cloud sessions) and the paid-call policy",
-      "version": "0.8.2"
+      "version": "0.8.3"
     },
     {
       "name": "pixellab",
@@ -26,7 +26,7 @@
       "displayName": "Playwright MCP",
       "source": "./plugins/playwright-mcp",
       "description": "Playwright MCP server (headless Chromium) for browsing and testing pages; starts with Node, so it also runs on Windows",
-      "version": "0.2.1"
+      "version": "0.2.2"
     },
     {
       "name": "context7",
@@ -79,12 +79,15 @@
         "./skills/unity/unity-tilemap-2d",
         "./skills/unity/unity-navmesh",
         "./skills/unity/unity-build-pipeline",
+        "./skills/unity/unity-build-size",
         "./skills/unreal/unreal-blueprints",
         "./skills/unreal/unreal-cpp-gameplay",
         "./skills/unreal/unreal-enhanced-input",
         "./skills/unreal/unreal-behavior-trees",
         "./skills/unreal/unreal-niagara",
         "./skills/unreal/unreal-packaging",
+        "./skills/ebitengine/ebitengine-game",
+        "./skills/web-engines/web-game-playtest",
         "./skills/web-engines/phaser-core",
         "./skills/web-engines/phaser-arcade-physics",
         "./skills/web-engines/pixijs-rendering",
@@ -94,6 +97,7 @@
         "./skills/other-engines/bevy-ecs",
         "./skills/other-engines/pygame-core",
         "./skills/other-engines/love2d-core",
+        "./skills/other-engines/defold-core",
         "./skills/other-engines/roblox-luau",
         "./skills/other-engines/roblox-datastores",
         "./skills/other-engines/roblox-ui",
@@ -101,7 +105,9 @@
         "./skills/other-engines/roblox-characters",
         "./skills/other-engines/roblox-physics",
         "./skills/other-engines/roblox-studio-workflow",
+        "./skills/other-engines/roblox-simulator-economy",
         "./skills/disciplines/create-game-assets",
+        "./skills/disciplines/game-visuals",
         "./skills/disciplines/game-ai",
         "./skills/disciplines/procedural-gen",
         "./skills/disciplines/dialogue-systems",
@@ -125,10 +131,12 @@
         "./skills/genres/visual-novel",
         "./skills/genres/survival-crafting",
         "./skills/genres/puzzle",
+        "./skills/workflows/game-loop",
         "./skills/workflows/game-jam",
         "./skills/workflows/prototype-fast",
         "./skills/workflows/steam-publish",
-        "./skills/workflows/itch-publish"
+        "./skills/workflows/itch-publish",
+        "./skills/workflows/game-docs"
       ],
       "description": "The router plus all game-dev skills across engines, disciplines, genres and workflows (upstream gamedev-skills/awesome-gamedev-agent-skills, Apache-2.0)"
     },

@@ -9,7 +9,7 @@ Marketplace Claude Code `agent-plugin` gồm 11 plugin:
 | **Playwright MCP** (`playwright-mcp`) | MCP `playwright`: duyệt và kiểm thử trang web bằng Chromium headless | repo này |
 | **Context7** (`context7`) | MCP `context7`: tài liệu thư viện mới nhất theo đúng phiên bản (`resolve-library-id`, `query-docs`) | repo này, server của [Upstash](https://github.com/upstash/context7) |
 | **Agent Sprite Forge** (`agent-sprite-forge`) | 5 skill vẽ: `generate2dsprite`, `generate2dmap`, `generate2dmedia`, `video2dsprite`, `codeart2d` | [0x0funky/agent-sprite-forge](https://github.com/0x0funky/agent-sprite-forge), nhánh mặc định |
-| **gamedev** | 75 skill làm game (router, Phaser, Godot, Unity, Unreal, UI/UX, game feel, level design, RPG, …) | [gamedev-skills/awesome-gamedev-agent-skills](https://github.com/gamedev-skills/awesome-gamedev-agent-skills), nhánh mặc định |
+| **gamedev** | 83 skill làm game (router, Phaser, Godot, Unity, Unreal, UI/UX, game feel, level design, RPG, …) | [gamedev-skills/awesome-gamedev-agent-skills](https://github.com/gamedev-skills/awesome-gamedev-agent-skills), nhánh mặc định |
 | **Playwright** (`playwright`) | 3 skill của Playwright: `playwright-cli`, `playwright-component-testing`, `playwright-trace` | [microsoft/playwright](https://github.com/microsoft/playwright), nhánh mặc định |
 | **Vite** (`vite`) | Skill `vite`, `vitest`, `pnpm` | chép từ [antfu/skills](https://github.com/antfu/skills) vào `plugins/vite`, GitHub Action đồng bộ hằng ngày |
 | **Meowa** (`meowa`) | Skill `game-assets`: tài liệu thiết kế game, sprite pixel/HD, UI, tileset, map, animation, video, âm thanh, nhạc, lồng tiếng qua API Meowa (trả phí theo credit) | [Meowa-AI/meowa-skills](https://github.com/Meowa-AI/meowa-skills), nhánh mặc định |
@@ -29,7 +29,7 @@ Marketplace Claude Code `agent-plugin` gồm 11 plugin:
 - Skill `game-assets` (Meowa) gọi `https://api.meowa.ai`, key từ biến môi trường `MEOWART_API_KEY`; cần Python `requests` và `Pillow`.
 - Plugin `pixellab`: MCP `https://api.pixellab.ai/mcp`, token từ biến môi trường `PIXELLAB_API_KEY`.
 - Plugin `context7`: MCP từ xa `https://mcp.context7.com/mcp` của Upstash, không cần key (có giới hạn lượt gọi).
-- Plugin `playwright-mcp`: `@playwright/mcp@0.0.87` qua `npx`, trình duyệt headless; script khởi động bằng Node (cần Node ≥ 18) nên chạy được cả trên Windows, không cần bash.
+- Plugin `playwright-mcp`: `@playwright/mcp@0.0.88` qua `npx`, trình duyệt headless; script khởi động bằng Node (cần Node ≥ 20) nên chạy được cả trên Windows, không cần bash.
 - Hai MCP là plugin riêng để bật, tắt và cập nhật độc lập; Agent Plugin chỉ còn hook cài đặt.
 - Nguồn và giấy phép: [THIRD_PARTY.md](THIRD_PARTY.md).
 
