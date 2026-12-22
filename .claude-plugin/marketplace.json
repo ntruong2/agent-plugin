@@ -169,7 +169,7 @@
       "source": {
         "source": "github",
         "repo": "Meowa-AI/meowa-skills",
-        "sha": "de76283cdb67cef89a87e0ca9eda68f316f4d800"
+        "sha": "333ca4d0ab235bd784d8970f9f728745de56ec30"
       },
       "strict": false,
       "skills": [
@@ -181,7 +181,7 @@
       "name": "img2threejs",
       "displayName": "img2threejs",
       "source": "./plugins/img2threejs",
-      "version": "0.1.5",
+      "version": "0.1.6",
       "description": "img2threejs skill: reference image to procedural Three.js model (img2threejs/img2threejs, Apache-2.0), copied into this repo and synced daily"
     },
     {
@@ -198,7 +198,7 @@
         "source": "git-subdir",
         "url": "https://github.com/pbakaus/impeccable.git",
         "path": "plugin",
-        "sha": "df119e726bdb4cb2d3a86a9c45b91eaaaabb5135"
+        "sha": "d2467a4db581015a38ace64c73ed188ce4e1fd00"
       },
       "description": "Design skill for frontend work: design, critique, audit and polish web and app UI, with hooks that check UI edits (upstream pbakaus/impeccable, Apache-2.0)"
     },
@@ -209,7 +209,7 @@
         "source": "git-subdir",
         "url": "https://github.com/heygen-com/hyperframes.git",
         "path": "skills",
-        "sha": "34a3d36d5690cf97c898d5a4325e446feb6748a1"
+        "sha": "337dffe96654713bbf130f77ec70ccc2923c7d8d"
       },
       "skills": [
         "./hyperframes",
