@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Pin every GitHub-sourced plugin in .claude-plugin/marketplace.json to the newest upstream commit
-that touched its skills, give the vendored Vite plugin a version derived from its upstream commit
+that touched its skills (and copy the upstream marketplace's skills list when it has one), give the vendored Vite plugin a version derived from its upstream commit
 when its files changed, and bump the patch version of each plugin named with --bump (one that ships
 a vendored skill, such as img2threejs or spritecast) in marketplace.json and its plugin.json.
 A new pin or version changes marketplace.json, which is what carries an upstream update to claude.ai.
@@ -11,6 +11,7 @@ import json
 import os
 import posixpath
 import sys
+import urllib.error
 import urllib.parse
 import urllib.request
 
@@ -34,6 +35,30 @@ def latest_commit(repo, path):
     return commits[0]["sha"]
 
 
+def upstream_skills(repo, sha, name):
+    """The skills list of plugin ``name`` in the upstream's own marketplace.json, or None without one."""
+    url = f"https://raw.githubusercontent.com/{repo}/{sha}/{MARKETPLACE}"
+    try:
+        with urllib.request.urlopen(url, timeout=30) as resp:
+            plugins = json.load(resp)["plugins"]
+    except urllib.error.HTTPError as e:
+        if e.code == 404:
+            return None
+        raise
+    return next((p.get("skills") for p in plugins if p.get("name") == name), None)
+
+
+def github_source(source):
+    """(owner/repo, subdirectory or None) of a github or git-subdir source, else None."""
+    if not isinstance(source, dict):
+        return None
+    if source.get("source") == "github":
+        return source["repo"], None
+    if source.get("source") == "git-subdir":
+        return source["url"].removeprefix("https://github.com/").removesuffix(".git"), source["path"]
+    return None
+
+
 def skills_root(entry):
     """The deepest folder holding every skill the entry lists, or None for the whole repository."""
     paths = [posixpath.normpath(p.lstrip("./") or ".") for p in entry.get("skills", [])]
@@ -51,16 +76,23 @@ def bump_patch(version):
     return f"{parts[0]}.{parts[1]}.{int(parts[2]) + 1}"
 
 
-def update(marketplace, vite_changed, fetch=latest_commit, vite_commit=None, bump=()):
+def update(marketplace, vite_changed, fetch=latest_commit, vite_commit=None, bump=(), list_skills=upstream_skills):
     """Apply the pins in place; return a list of human-readable changes."""
     changes = []
     for entry in marketplace["plugins"]:
         source = entry.get("source")
-        if isinstance(source, dict) and source.get("source") == "github":
-            sha = fetch(source["repo"], skills_root(entry))
+        github = github_source(source)
+        if github:
+            repo, subdir = github
+            sha = fetch(repo, subdir or skills_root(entry))
             if source.get("sha") != sha:
-                changes.append(f"{entry['name']}: {source['repo']} {sha[:12]}")
+                changes.append(f"{entry['name']}: {repo} {sha[:12]}")
                 source["sha"] = sha
+            # The copied skills list follows upstream's own, so new skills load without an edit here.
+            skills = list_skills(repo, sha, entry["name"]) if entry.get("skills") else None
+            if skills and skills != entry["skills"]:
+                changes.append(f"{entry['name']}: {len(entry['skills'])} -> {len(skills)} skills listed")
+                entry["skills"] = skills
         elif entry["name"] == "vite" and vite_changed and vite_commit:
             version = f"0.0.0-g{vite_commit[:12]}"
             if entry.get("version") != version:

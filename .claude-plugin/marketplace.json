@@ -4,7 +4,7 @@
     "name": "ntruong2"
   },
   "metadata": {
-    "description": "Agent Plugin setup hook, PixelLab, Playwright MCP and Context7 MCP plugins, plus Agent Sprite Forge, awesome-gamedev-agent-skills, Playwright, Vite, Meowa, img2threejs and SpriteCast skills"
+    "description": "Agent Plugin setup hook, PixelLab, Playwright MCP and Context7 MCP plugins, plus Agent Sprite Forge, awesome-gamedev-agent-skills, Playwright, Vite, Meowa, img2threejs, SpriteCast, Impeccable and HyperFrames skills"
   },
   "plugins": [
     {
@@ -190,6 +190,39 @@
       "source": "./plugins/spritecast",
       "version": "0.1.5",
       "description": "SpriteCast skill: game sprites at true size and camera angle from a 3D guide (Sunghwan0112/spritecast, MIT), copied into this repo and synced daily"
+    },
+    {
+      "name": "impeccable",
+      "displayName": "Impeccable",
+      "source": {
+        "source": "git-subdir",
+        "url": "https://github.com/pbakaus/impeccable.git",
+        "path": "plugin",
+        "sha": "df119e726bdb4cb2d3a86a9c45b91eaaaabb5135"
+      },
+      "description": "Design skill for frontend work: design, critique, audit and polish web and app UI, with hooks that check UI edits (upstream pbakaus/impeccable, Apache-2.0)"
+    },
+    {
+      "name": "hyperframes",
+      "displayName": "HyperFrames",
+      "source": {
+        "source": "git-subdir",
+        "url": "https://github.com/heygen-com/hyperframes.git",
+        "path": "skills",
+        "sha": "34a3d36d5690cf97c898d5a4325e446feb6748a1"
+      },
+      "skills": [
+        "./hyperframes",
+        "./hyperframes-cli",
+        "./hyperframes-registry",
+        "./media-use",
+        "./reverse-any-video",
+        "./style-sampling",
+        "./figma",
+        "./slideshow",
+        "./remotion-to-hyperframes"
+      ],
+      "description": "HyperFrames skills: write HTML, render video - animation, captions, overlays, slideshows (upstream heygen-com/hyperframes, Apache-2.0)"
     }
   ]
 }

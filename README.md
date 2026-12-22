@@ -1,6 +1,6 @@
 # Agent Plugin
 
-Marketplace Claude Code `agent-plugin` gồm 11 plugin:
+Marketplace Claude Code `agent-plugin` gồm 13 plugin:
 
 | Plugin | Nội dung | Nguồn |
 |---|---|---|
@@ -15,6 +15,8 @@ Marketplace Claude Code `agent-plugin` gồm 11 plugin:
 | **Meowa** (`meowa`) | Skill `game-assets`: tài liệu thiết kế game, sprite pixel/HD, UI, tileset, map, animation, video, âm thanh, nhạc, lồng tiếng qua API Meowa (trả phí theo credit) | [Meowa-AI/meowa-skills](https://github.com/Meowa-AI/meowa-skills), nhánh mặc định |
 | **img2threejs** (`img2threejs`) | Skill `img2threejs`: dựng lại vật thể hoặc nhân vật từ một ảnh thành model Three.js bằng code | chép từ [img2threejs/img2threejs](https://github.com/img2threejs/img2threejs) vào `plugins/img2threejs`, GitHub Action đồng bộ hằng ngày |
 | **SpriteCast** (`spritecast`) | Skill `spritecast`: sprite game đúng tỉ lệ và góc camera từ khung 3D (đồ vật isometric, nhân vật đi 8 hướng, pixel art) | chép `skills/spritecast` từ [Sunghwan0112/spritecast](https://github.com/Sunghwan0112/spritecast) vào `plugins/spritecast`, GitHub Action đồng bộ hằng ngày |
+| **Impeccable** (`impeccable`) | Skill `impeccable` với 24 lệnh thiết kế giao diện (`polish`, `audit`, `critique`, `animate`, …), kèm hook kiểm tra giao diện sau mỗi lần sửa file | thư mục `plugin` của [pbakaus/impeccable](https://github.com/pbakaus/impeccable) |
+| **HyperFrames** (`hyperframes`) | 9 skill làm video từ HTML: animation, phụ đề, overlay, slideshow, chuyển từ Remotion | thư mục `skills` của [heygen-com/hyperframes](https://github.com/heygen-com/hyperframes) |
 
 - Các plugin skill **tự cập nhật theo repo gốc** (không rà trước): GitHub Action
   `sync-upstreams.yml` chạy hằng ngày, ghim mỗi plugin nạp từ GitHub vào commit mới nhất có đổi phần
@@ -22,10 +24,14 @@ Marketplace Claude Code `agent-plugin` gồm 11 plugin:
   đổi. claude.ai nhận các push của chủ repo nhưng không thấy nhận push của `github-actions[bot]`;
   đặt secret `SYNC_PUSH_TOKEN` (fine-grained token của chủ repo, quyền Contents: read and write chỉ
   trên repo này) để workflow push bằng tài khoản chủ repo. Không có secret thì vẫn push bằng bot và
-  cần bấm đồng bộ marketplace trên claude.ai. Danh sách skill của `gamedev` được chép trong
-  `marketplace.json`: skill mới ở upstream chỉ hiện sau khi cập nhật danh sách này.
+  cần bấm đồng bộ marketplace trên claude.ai. Danh sách skill của `gamedev` và
+  `hyperframes` trong `marketplace.json` cũng được workflow chép lại từ marketplace của repo gốc.
 - Skill `img2threejs` (gọi bằng `/img2threejs:img2threejs`) chỉ dùng thư viện chuẩn Python ≥ 3.10 và Node ≥ 18, không gọi API trả phí. Mỗi lần bản gốc đổi, workflow nâng phiên bản patch của plugin.
 - Skill `spritecast` (gọi bằng `/spritecast:spritecast`) vẽ bằng OpenAI: key từ biến môi trường `OPENAI_API_KEY`, thêm `TRIPO_API_KEY` (hoặc `MESHY_API_KEY`) nếu dựng model 3D riêng cho nhân vật. Mỗi bước tốn tiền đều báo giá và chờ đồng ý. `SPRITECAST_DRAW=manual` để tự vẽ trong ứng dụng ChatGPT, không tốn phí API. Gói `playwright` mà nó cần được hook của Agent Plugin cài. Chỉ chép thư mục skill, không chép hook của họ (hook đó chỉ chuyển key từ cài đặt plugin sang biến môi trường).
+- Hook của `impeccable` chạy ngoài quyền duyệt của Claude: lần đầu nó tải engine (có kiểm checksum) từ GitHub. Tắt theo dự án bằng
+  `/impeccable hooks off`, hoặc biến `IMPECCABLE_HOOK_DISABLED=1`. Telemetry của nó hỏi trước khi gửi; `DO_NOT_TRACK=1` để tắt.
+- `hyperframes` render trên máy, cần Node ≥ 22.19 và FFmpeg; `HEYGEN_API_KEY`, `ELEVENLABS_API_KEY` chỉ cho giọng đọc và media trả phí.
+  Tắt telemetry: `npx hyperframes telemetry disable`.
 - Skill `game-assets` (Meowa) gọi `https://api.meowa.ai`, key từ biến môi trường `MEOWART_API_KEY`; cần Python `requests` và `Pillow`.
 - Plugin `pixellab`: MCP `https://api.pixellab.ai/mcp`, token từ biến môi trường `PIXELLAB_API_KEY`.
 - Plugin `context7`: MCP từ xa `https://mcp.context7.com/mcp` của Upstash, không cần key (có giới hạn lượt gọi).
@@ -64,7 +70,7 @@ Setup script của môi trường cloud vì vậy có thể để trống (`exit
 
 1. claude.ai → **Customize → Plugins → Add → Add marketplace** → `https://github.com/ntruong2/agent-plugin`
    (repo private: cần đã kết nối GitHub và Claude GitHub App có quyền vào repo này).
-2. Bật **Agent Plugin**, **PixelLab**, **Playwright MCP**, **Context7**, **Agent Sprite Forge**, **gamedev**, **Playwright**, **Vite**, **Meowa**, **img2threejs**, **SpriteCast**; bật **Sync automatically** nếu có.
+2. Bật **Agent Plugin**, **PixelLab**, **Playwright MCP**, **Context7**, **Agent Sprite Forge**, **gamedev**, **Playwright**, **Vite**, **Meowa**, **img2threejs**, **SpriteCast**, **Impeccable**, **HyperFrames**; bật **Sync automatically** nếu có.
 3. Thêm biến môi trường `PIXELLAB_API_KEY` (và `MEOWART_API_KEY` nếu dùng Meowa) vào môi trường cloud (menu môi trường → Edit).
 
 Trên máy cá nhân (CLI):
@@ -82,6 +88,8 @@ claude plugin install vite@agent-plugin
 claude plugin install meowa@agent-plugin
 claude plugin install img2threejs@agent-plugin
 claude plugin install spritecast@agent-plugin
+claude plugin install impeccable@agent-plugin
+claude plugin install hyperframes@agent-plugin
 ```
 
 Ghi chú: trên claude.ai bản web (chat/Cowork) hook và MCP `playwright` bị bỏ qua; chúng chạy trong
