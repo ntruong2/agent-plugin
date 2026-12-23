@@ -209,7 +209,7 @@
         "source": "git-subdir",
         "url": "https://github.com/heygen-com/hyperframes.git",
         "path": "skills",
-        "sha": "337dffe96654713bbf130f77ec70ccc2923c7d8d"
+        "sha": "dcac78eaeddcce1afe9c54656ce7e97d10af7093"
       },
       "skills": [
         "./hyperframes",
