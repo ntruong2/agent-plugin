@@ -41,7 +41,7 @@
       "source": {
         "source": "github",
         "repo": "0x0funky/agent-sprite-forge",
-        "sha": "7c9266a681eb78b0061fe3a497274b4576acf71a"
+        "sha": "5375f7d274acc40ef20638d9bcc9777dc6eba599"
       },
       "description": "Sprites, maps, code art, video-to-sprite and media API skills (upstream 0x0funky/agent-sprite-forge, MIT)"
     },
@@ -169,7 +169,7 @@
       "source": {
         "source": "github",
         "repo": "Meowa-AI/meowa-skills",
-        "sha": "333ca4d0ab235bd784d8970f9f728745de56ec30"
+        "sha": "83c3f9d16604a59029d47fdee244707869c2371e"
       },
       "strict": false,
       "skills": [
@@ -209,7 +209,7 @@
         "source": "git-subdir",
         "url": "https://github.com/heygen-com/hyperframes.git",
         "path": "skills",
-        "sha": "dcac78eaeddcce1afe9c54656ce7e97d10af7093"
+        "sha": "388f809fc52e8c99c5eb4136ef350cf19f65f2de"
       },
       "skills": [
         "./hyperframes",
