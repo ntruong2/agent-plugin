@@ -169,7 +169,7 @@
       "source": {
         "source": "github",
         "repo": "Meowa-AI/meowa-skills",
-        "sha": "83c3f9d16604a59029d47fdee244707869c2371e"
+        "sha": "b911c1499250a030c568927b801917cc4711f907"
       },
       "strict": false,
       "skills": [
@@ -209,7 +209,7 @@
         "source": "git-subdir",
         "url": "https://github.com/heygen-com/hyperframes.git",
         "path": "skills",
-        "sha": "388f809fc52e8c99c5eb4136ef350cf19f65f2de"
+        "sha": "1f87be1a38011fd722efe129112037f3acf52352"
       },
       "skills": [
         "./hyperframes",
