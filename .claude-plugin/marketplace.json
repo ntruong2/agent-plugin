@@ -41,7 +41,7 @@
       "source": {
         "source": "github",
         "repo": "0x0funky/agent-sprite-forge",
-        "sha": "5375f7d274acc40ef20638d9bcc9777dc6eba599"
+        "sha": "dfdb45086a2a660443215f5780d73c1b0bae401a"
       },
       "description": "Sprites, maps, code art, video-to-sprite and media API skills (upstream 0x0funky/agent-sprite-forge, MIT)"
     },
@@ -169,7 +169,7 @@
       "source": {
         "source": "github",
         "repo": "Meowa-AI/meowa-skills",
-        "sha": "b911c1499250a030c568927b801917cc4711f907"
+        "sha": "902ecae8a4ebddb019a3fe9f266352a6894ad7c2"
       },
       "strict": false,
       "skills": [
@@ -198,7 +198,7 @@
         "source": "git-subdir",
         "url": "https://github.com/pbakaus/impeccable.git",
         "path": "plugin",
-        "sha": "d2467a4db581015a38ace64c73ed188ce4e1fd00"
+        "sha": "2160106898cabc7f9ba307d0dc02f1facd055cd2"
       },
       "description": "Design skill for frontend work: design, critique, audit and polish web and app UI, with hooks that check UI edits (upstream pbakaus/impeccable, Apache-2.0)"
     },
@@ -209,7 +209,7 @@
         "source": "git-subdir",
         "url": "https://github.com/heygen-com/hyperframes.git",
         "path": "skills",
-        "sha": "1f87be1a38011fd722efe129112037f3acf52352"
+        "sha": "521661e7421663335a18755abf2c8886f11ce393"
       },
       "skills": [
         "./hyperframes",
