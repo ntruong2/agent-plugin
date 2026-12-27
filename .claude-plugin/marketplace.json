@@ -41,7 +41,7 @@
       "source": {
         "source": "github",
         "repo": "0x0funky/agent-sprite-forge",
-        "sha": "dfdb45086a2a660443215f5780d73c1b0bae401a"
+        "sha": "d8a39eb98e0ce78d101f70b383ac660b5221348b"
       },
       "description": "Sprites, maps, code art, video-to-sprite and media API skills (upstream 0x0funky/agent-sprite-forge, MIT)"
     },
@@ -209,7 +209,7 @@
         "source": "git-subdir",
         "url": "https://github.com/heygen-com/hyperframes.git",
         "path": "skills",
-        "sha": "521661e7421663335a18755abf2c8886f11ce393"
+        "sha": "4ec290f97ff73009e79852b9e50b12b03b847404"
       },
       "skills": [
         "./hyperframes",
