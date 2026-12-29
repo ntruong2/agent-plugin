@@ -41,7 +41,7 @@
       "source": {
         "source": "github",
         "repo": "0x0funky/agent-sprite-forge",
-        "sha": "6b4e565a14712af701d94acd13cdbbeb1633d14a"
+        "sha": "76e432ef1901038731ef4404508fe63ab9468342"
       },
       "description": "Sprites, maps, code art, video-to-sprite and media API skills (upstream 0x0funky/agent-sprite-forge, MIT)"
     },
@@ -169,7 +169,7 @@
       "source": {
         "source": "github",
         "repo": "Meowa-AI/meowa-skills",
-        "sha": "312d4182d8013d276c2688a94c568136e1f4bc81"
+        "sha": "06dbeddd2a3217345ae92f5b2f3b0f2dfea3cd69"
       },
       "strict": false,
       "skills": [
@@ -181,7 +181,7 @@
       "name": "img2threejs",
       "displayName": "img2threejs",
       "source": "./plugins/img2threejs",
-      "version": "0.1.7",
+      "version": "0.1.8",
       "description": "img2threejs skill: reference image to procedural Three.js model (img2threejs/img2threejs, Apache-2.0), copied into this repo and synced daily"
     },
     {
@@ -198,7 +198,7 @@
         "source": "git-subdir",
         "url": "https://github.com/pbakaus/impeccable.git",
         "path": "plugin",
-        "sha": "2160106898cabc7f9ba307d0dc02f1facd055cd2"
+        "sha": "0e1a11e3f501388468b5d9949534f95a45dbb554"
       },
       "description": "Design skill for frontend work: design, critique, audit and polish web and app UI, with hooks that check UI edits (upstream pbakaus/impeccable, Apache-2.0)"
     },
@@ -209,7 +209,7 @@
         "source": "git-subdir",
         "url": "https://github.com/heygen-com/hyperframes.git",
         "path": "skills",
-        "sha": "8913247f1450ef6aa32fe4674589c911a9997d05"
+        "sha": "805304e79d619f880949bf9d41e0eb5991dd93bf"
       },
       "skills": [
         "./hyperframes",
