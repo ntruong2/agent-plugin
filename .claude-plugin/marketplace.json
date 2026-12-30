@@ -41,7 +41,7 @@
       "source": {
         "source": "github",
         "repo": "0x0funky/agent-sprite-forge",
-        "sha": "76e432ef1901038731ef4404508fe63ab9468342"
+        "sha": "b04eff2879d7197150dc0cc62ced638d3f0ddeb8"
       },
       "description": "Sprites, maps, code art, video-to-sprite and media API skills (upstream 0x0funky/agent-sprite-forge, MIT)"
     },
@@ -50,7 +50,7 @@
       "source": {
         "source": "github",
         "repo": "gamedev-skills/awesome-gamedev-agent-skills",
-        "sha": "07bce98d05ba2a91b191a1e5fc543d9ea53dc6d1"
+        "sha": "cee2f348184fea7f908ff898177fc9294eca00ae"
       },
       "strict": false,
       "skills": [
@@ -169,7 +169,7 @@
       "source": {
         "source": "github",
         "repo": "Meowa-AI/meowa-skills",
-        "sha": "06dbeddd2a3217345ae92f5b2f3b0f2dfea3cd69"
+        "sha": "6d868ea26df039616ae009ab5086e9bdea95c9f8"
       },
       "strict": false,
       "skills": [
@@ -181,7 +181,7 @@
       "name": "img2threejs",
       "displayName": "img2threejs",
       "source": "./plugins/img2threejs",
-      "version": "0.1.8",
+      "version": "0.1.9",
       "description": "img2threejs skill: reference image to procedural Three.js model (img2threejs/img2threejs, Apache-2.0), copied into this repo and synced daily"
     },
     {
@@ -209,7 +209,7 @@
         "source": "git-subdir",
         "url": "https://github.com/heygen-com/hyperframes.git",
         "path": "skills",
-        "sha": "805304e79d619f880949bf9d41e0eb5991dd93bf"
+        "sha": "644b28613b500d14016f12e9b9ff8efabeebdd96"
       },
       "skills": [
         "./hyperframes",

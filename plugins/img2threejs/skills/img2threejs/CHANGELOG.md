@@ -54,6 +54,59 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   generic authoring behavior above is from #210; the detail guide's missing-augmentation workaround
   applies only to release 2.0.1.
 
+### Optional vision adapters
+
+- Security: `integrations/vision` now needs `transformers>=5.10.1,<6` (locked at 5.10.1) instead of `>=4.56,<5`. 4.57.6 is
+  listed in six advisories, four of them code execution. `forge/` is unchanged and still stdlib-only. If you already have
+  `integrations/vision/.venv`, run `uv sync --project integrations/vision --python 3.11` again. That moves huggingface-hub
+  to 1.x; models you already downloaded keep working, so no new `prefetch` is needed.
+- Tests: `test_optional_vision_adapter_smoke.py` runs `health`, `segment` and `depth` against the real weights when
+  `IMG2THREEJS_VISION_SMOKE=1` is set. It skips otherwise.
+
+### Added
+
+- A component can declare `hinge: {axisStart, axisEnd, restAngleDeg}`, an axis line in its parent's
+  frame, so lids, doors, covers and carton panels turn about an edge instead of their own centre
+  (#118). The factory exposes the fold as `sculptRuntime.hinges[id].rotation.y`, in radians;
+  children of a hinged part swing with it, so hinges chain. The authored transform is the angle-0
+  pose. Specs without a hinge generate the same source as before. Validation refuses a hinge
+  without a usable axis, and one that would have to move a skinned mesh.
+  Contract: `grimoire/readiness/joint_attachment.md`.
+
+### Changed
+
+- New specs state how to judge `surface-pass` on dark, rough materials (#120). There a normal map moves
+  the lit band by only a few levels out of 255, so detail is compared relative to that band's brightness
+  and to a relief-free patch of the reference, and relief the map cannot show needs displacement or
+  geometry. `grimoire/feedback/shading_realism.md` explains the steps. No gate or threshold changed, and
+  existing specs keep their acceptance text.
+
+### Fixed
+
+- An attached `curve-sweep` or `tube` that authors its own path (`geometryDescriptor.curveSweep.spine`
+  or `geometryDescriptor.tubePath.points`) is now built along it. Before, the attachment that strict
+  quality requires on such a part replaced the curve with a straight cylinder between its endpoints
+  (#111, and the tube case left in #91). The part is placed by its own `transform`, like every other
+  authored shape, so output changes for specs with this combination. Strict quality now reports a
+  path that cannot be built (too few points, coincident points, a section with no area, tube radius 0;
+  the part stays a straight cylinder), a path that `dimensions` resize because `transform.scale` is not
+  set (use `[1, 1, 1]` for finished units), and a path placed away from `attachment.localStart`.
+  `geometryDescriptor.subdivide` on such a part is now a validation error, as it already was on an
+  unattached curve; before, it subdivided the cylinder. Remove `subdivide` there. Parts without an
+  authored path are unchanged.
+- `sculptPipeline.completedPasses` can no longer pass for review evidence (#119). It is a cache of
+  `reviewHistory`: when it lists a pass the ledger does not credit, `--strict-quality` now fails and
+  the generator refuses to write; plain validation still passes with a warning. The `STATUS` line of
+  the pipeline scripts is computed from the ledger instead of repeating the stored values.
+  `orchestrate_passes.py sync` removes false claims even when it exits 1 for a ledger disagreement.
+- Keep files named after an id inside the output directory (#103). A `build_detail_inventory.py`
+  `--components` name such as `../../x` or `/tmp/x` wrote its crop elsewhere on any system; a material
+  `regionId` with backslashes could do so on Windows only. Unsafe characters (path separators, `:`,
+  other characters Windows forbids, control characters) become `-`, and names over 240 bytes are cut
+  instead of failing; both get a short hash of the original id. JSON keeps the original id. Ordinary
+  names, including spaces and non-ASCII text, keep the same files. A zone name containing `/` now makes
+  one file instead of a subdirectory.
+
 ### Earlier changes
 
 - Make named host-model likeness review and candidate comparison available without installing or
@@ -212,6 +265,36 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   produce measurements or independently authorise delivery.
 - These are internal foundation APIs. Automatic profile selection, plugin adapters, pass hooks,
   scene composition and live Jev qualification are not implied by these modules or their tests.
+
+## [2.6.1] — 2026-12-29
+
+### Added
+
+- [Wind effects](docs/vfx/wind.md) for the optional [weapon VFX library](docs/weapon-vfx.md): flying wind
+  blades, a tornado and a sweeping gust, with petals or leaves, dust and stones. The library now has 13
+  effects and 7 ready-made ultimates.
+- Gale Dance, a new preset on a simple folding fan: three cuts, a tornado, a short pause, then a gust across
+  the arena. It is in the weapon demo next to the six hammer presets.
+- The demo shows when its effects are ready. Playing or seeking early only delays the preparation, which
+  continues when the player is at rest.
+- A preset can list a weapon trail in a cue's `optional` field, so it is left out when the page has no blade
+  sampler. That field is now reserved for this list.
+
+### Changed
+
+- A custom effect module can ask for the particles and debris that are still free with `budgeted: true`. Such
+  a module fills and returns a borrowed stats object. Modules and presets made for 2.6.0 keep working,
+  unless they already use the newly reserved fields `optional` or `budgeted`.
+- Set the core version to `2.6.1` in the skill, README badge and new routing records.
+
+### Known limits
+
+- Some older transparent effects (lightning, weapon trails, energy, fire and destruction) can blend slightly
+  differently after a different first frame. The demo's preparation does not count as one. Wind does not do this.
+- Pressing Play before the demo says "Effects ready" works, but the first run can stutter.
+- Not measured on a physical phone or in Safari. The budgets are resource limits, not frame rates.
+- The limit of 2.6.0 still holds: with three or more overlapping fires on one anchor in a custom preset, a
+  returning fire can light the floor twice for about half a second. The bundled presets do not do this.
 
 ## [2.6.0] — 2026-12-29
 
@@ -866,6 +949,7 @@ and harness improvements to the underlying code generator.
 - Action-ready runtime hierarchy exposing pivots, sockets, and colliders.
 - Token-efficient, code-only output (diffable TypeScript + JSON spec, no binaries).
 
+[2.6.1]: https://github.com/img2threejs/img2threejs/compare/v2.6.0...v2.6.1
 [2.6.0]: https://github.com/img2threejs/img2threejs/compare/v2.5.1...v2.6.0
 [2.5.1]: https://github.com/img2threejs/img2threejs/compare/v2.5.0...v2.5.1
 [1.5.1]: https://github.com/img2threejs/img2threejs/compare/v1.5.0...v1.5.1

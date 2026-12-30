@@ -36,7 +36,13 @@ from subdivision import (
     TORUS_RADIAL_SEGMENTS,
     TORUS_TUBULAR_SEGMENTS,
 )
-from validate_sculpt_spec import ATTACHMENT_PRIMITIVES, VALID_PRIMITIVES, validate_spec
+from validate_sculpt_spec import (
+    ATTACHMENT_PRIMITIVES,
+    VALID_PRIMITIVES,
+    authored_attachment_path,
+    scale_triple,
+    validate_spec,
+)
 from vertex_paint import VertexPaintError, normalize_vertex_paint
 from visual_hull import MAX_VISUAL_HULL_TRIANGLES
 
@@ -269,34 +275,6 @@ def vector(values: Any, fallback: list[float]) -> str:
     return ", ".join(str(item) for item in fallback)
 
 
-def scale_triple(component: dict[str, Any], transform: dict[str, Any]) -> tuple[float, float, float]:
-    """The numeric factors `scale_vector` renders, for callers that must do arithmetic with them.
-
-    This exists because `geometry.scale(...)` bakes the factors into the VERTEX DATA and leaves the
-    pivot at scale 1. Anything that describes a component's surface analytically -- a ring stack to
-    stand proud of, say -- therefore has to apply the same factors itself, because no matrix in the
-    scene graph carries them. Reading the surface from the unit form instead put the skull's radius
-    at 0.5 where the geometry actually sits at 0.2.
-    """
-    if "scale" in transform:
-        values = transform.get("scale")
-        if isinstance(values, list) and len(values) == 3 and all(
-            isinstance(item, (int, float)) for item in values
-        ):
-            return (float(values[0]), float(values[1]), float(values[2]))
-        return (1.0, 1.0, 1.0)
-    dimensions = component.get("dimensions")
-    if isinstance(dimensions, dict):
-        radius = dimensions.get("radius")
-        fallback = radius * 2 if isinstance(radius, (int, float)) else 1
-        width = dimensions.get("width", fallback)
-        height = dimensions.get("height", dimensions.get("length", 1))
-        depth = dimensions.get("depth", fallback)
-        if all(isinstance(item, (int, float)) for item in (width, height, depth)):
-            return (float(width), float(height), float(depth))
-    return (1.0, 1.0, 1.0)
-
-
 def scale_vector(component: dict[str, Any], transform: dict[str, Any]) -> str:
     if "scale" in transform:
         return vector(transform.get("scale"), [1, 1, 1])
@@ -308,6 +286,56 @@ def scale_vector(component: dict[str, Any], transform: dict[str, Any]) -> str:
         if all(isinstance(item, (int, float)) for item in (width, height, depth)):
             return vector([width, height, depth], [1, 1, 1])
     return vector(None, [1, 1, 1])
+
+
+def hinge_frame_quaternion(hinge: dict[str, Any]) -> tuple[float, float, float, float]:
+    """Unit quaternion (x, y, z, w) turning local +Y onto the axisStart -> axisEnd direction."""
+    start, end = hinge["axisStart"], hinge["axisEnd"]
+    delta = [float(end[i]) - float(start[i]) for i in range(3)]
+    length = math.hypot(*delta)
+    x, y, z = (value / length for value in delta)
+    across = x * x + z * z
+    # 1 + y cancels to noise for an axis pointing almost straight down; the second form is the
+    # same number without the subtraction.
+    w = 1.0 + y if y >= 0 else across / (1.0 - y)
+    norm = math.hypot(z, x, w)
+    if norm == 0.0:
+        return (1.0, 0.0, 0.0, 0.0)
+    return (z / norm, 0.0, -x / norm, w / norm)
+
+
+def hinge_lines(component: dict[str, Any], name: str, parent: str, node_var: str, index: int) -> list[str]:
+    """Parent `node_var` through a pivot chain standing on the component's hinge axis.
+
+    parent -> frame -> hinge -> mount -> node. `frame` stands at axisStart with local Y along the
+    axis, `hinge` carries only the fold angle, and `mount` undoes `frame`. The node therefore keeps
+    its authored parent-frame transform, and at angle 0 the chain is the identity.
+    """
+    component_id = str(component.get("id") or f"component-{index}")
+    hinge = component["hinge"]
+    frame_var = local_var("hingeFrame", component_id, index)
+    hinge_var = local_var("hinge", component_id, index)
+    mount_var = local_var("hingeMount", component_id, index)
+    return [
+        f"  // Hinge: rotate hinges[{json.dumps(component_id)}].rotation.y to fold; +Y runs axisStart -> axisEnd.",
+        f"  const {frame_var} = new THREE.Group();",
+        f"  {frame_var}.name = {json.dumps(name + '__hingeFrame')};",
+        f"  {frame_var}.position.set({vector(hinge['axisStart'], [0, 0, 0])});",
+        f"  {frame_var}.quaternion.set({', '.join(map(str, hinge_frame_quaternion(hinge)))});",
+        f"  const {hinge_var} = new THREE.Group();",
+        f"  {hinge_var}.name = {json.dumps(name + '__hinge')};",
+        f"  {hinge_var}.rotation.y = {math.radians(hinge.get('restAngleDeg', 0))};",
+        f"  {hinge_var}.userData.hinge = {json.dumps(hinge)};",
+        f"  const {mount_var} = new THREE.Group();",
+        f"  {mount_var}.name = {json.dumps(name + '__hingeMount')};",
+        f"  {mount_var}.quaternion.copy({frame_var}.quaternion).invert();",
+        f"  {mount_var}.position.copy({frame_var}.position).negate().applyQuaternion({mount_var}.quaternion);",
+        f"  (nodes[{json.dumps(parent)}] ?? root).add({frame_var});",
+        f"  {frame_var}.add({hinge_var});",
+        f"  {hinge_var}.add({mount_var});",
+        f"  {mount_var}.add({node_var});",
+        f"  hinges[{json.dumps(component_id)}] = {hinge_var};",
+    ]
 
 
 class GeometryNotImplementedError(Exception):
@@ -2291,6 +2319,42 @@ def _rig_weight_function_lines(spec: dict[str, Any], ordered: list[dict[str, Any
     ]
 
 
+def _realised_part_ids(components: list[dict[str, Any]]) -> set[str]:
+    """Ids that already exist as built geometry: components in their own right, plus the SDF
+    primitives that make up an implicit component. A repetition system naming these is describing
+    parts that have already been authored, not asking for new ones."""
+    realised_ids = {str(c.get("id")) for c in components if isinstance(c, dict)}
+    for component in components:
+        if not isinstance(component, dict):
+            continue
+        descriptor = component.get("geometryDescriptor")
+        sdf = descriptor.get("sdf") if isinstance(descriptor, dict) else None
+        for primitive in (sdf or {}).get("primitives", []) or []:
+            if isinstance(primitive, dict) and primitive.get("id"):
+                realised_ids.add(str(primitive["id"]))
+    return realised_ids
+
+
+def _repetition_already_built(system: dict[str, Any], realised_ids: set[str]) -> bool:
+    element_ids = [str(e) for e in (system.get("elementComponentIds") or []) if e]
+    return bool(element_ids) and all(e in realised_ids for e in element_ids)
+
+
+def _instanced_repetition_primitive(
+    system: dict[str, Any], allowed_levels: set[str], realised_ids: set[str]
+) -> str | None:
+    """The primitive a repetition system is instanced with in this pass, or None if it is skipped.
+
+    Shared by the helper gate and the emitter in generate(), so they cannot disagree about which
+    build*() helpers the output calls."""
+    if _repetition_already_built(system, realised_ids):
+        return None
+    if str(system.get("level") or "meso") not in allowed_levels or int(system.get("count") or 0) <= 0:
+        return None
+    primitive = str(system.get("primitive") or "box")
+    return primitive if primitive in VALID_PRIMITIVES else "box"
+
+
 def generate(spec: dict[str, Any], pass_id: str) -> str:
     errors, _warnings = validate_spec(spec)
     if errors:
@@ -2316,6 +2380,8 @@ def generate(spec: dict[str, Any], pass_id: str) -> str:
     }
     all_components = [item for item in spec.get("componentTree", []) if isinstance(item, dict)]
     components = filter_components_for_pass(spec, all_components, pass_id)
+    # Over every component, not this pass's, so the runtime type is the same at every pass.
+    has_hinges = any(component.get("hinge") is not None for component in all_components)
 
     lines: list[str] = [
         "import * as THREE from 'three';",
@@ -2341,6 +2407,7 @@ def generate(spec: dict[str, Any], pass_id: str) -> str:
         "  sockets: Record<string, THREE.Object3D>;",
         "  colliders: Record<string, unknown>;",
         "  destructionGroups: Record<string, THREE.Object3D[]>;",
+        *(["  hinges: Record<string, THREE.Object3D>;"] if has_hinges else []),
         "};",
         "",
         "type SculptMaterialSpec = Record<string, any>;",
@@ -2382,6 +2449,14 @@ def generate(spec: dict[str, Any], pass_id: str) -> str:
     used_primitives = {
         _emitted_primitive(component) for component in components if _calls_geometry_for(component)
     }
+    # Repetition systems call geometry_for() too, without being components.
+    allowed_levels = PASS_LEVELS.get(pass_id, {"macro"})
+    realised_ids = _realised_part_ids(all_components)
+    for system in spec.get("repetitionSystems", []):
+        if isinstance(system, dict):
+            repetition_primitive = _instanced_repetition_primitive(system, allowed_levels, realised_ids)
+            if repetition_primitive is not None:
+                used_primitives.add(repetition_primitive)
     implicit_components = [
         component
         for component in components
@@ -3491,6 +3566,7 @@ def generate(spec: dict[str, Any], pass_id: str) -> str:
             "  const sockets: Record<string, THREE.Object3D> = {};",
             "  const colliders: Record<string, unknown> = {};",
             "  const destructionGroups: Record<string, THREE.Object3D[]> = {};",
+            *(["  const hinges: Record<string, THREE.Object3D> = {};"] if has_hinges else []),
         ]
     )
 
@@ -3533,6 +3609,15 @@ def generate(spec: dict[str, Any], pass_id: str) -> str:
         visual_hull = descriptor.get("visualHull") if isinstance(descriptor, dict) else None
         is_implicit = component.get("topologyClass") == "implicit" and isinstance(sdf, dict)
         is_visual_hull = isinstance(visual_hull, dict)
+        # Whether the attachment's two endpoints ARE this part's shape. True for a straight member
+        # (cylinder, cone, capsule, or a tube / curve-sweep with no path of its own). False once an
+        # attached tube or curve-sweep authors its centreline: strict quality demands an attachment on
+        # every such child, so honouring the endpoints there made an authored curve impossible to build.
+        derives_from_endpoints = (
+            primitive in ATTACHMENT_PRIMITIVES
+            and not is_implicit
+            and (attachment is None or authored_attachment_path(primitive, geometry_descriptor) is None)
+        )
         iterations = subdivision_iterations(component)
         effective_primitive = resolve_instanced_cluster_base(primitive, geometry_descriptor, VALID_PRIMITIVES)
         if is_visual_hull:
@@ -3598,7 +3683,7 @@ def generate(spec: dict[str, Any], pass_id: str) -> str:
                 "",
                 *(
                     [f"  const {attachment_var} = {json.dumps(attachment, ensure_ascii=False)};"]
-                    if primitive in ATTACHMENT_PRIMITIVES and not is_implicit
+                    if derives_from_endpoints
                     else []
                 ),
                 # Endpoint-DERIVED GEOMETRY only for primitives that are attachment shapes.
@@ -3612,19 +3697,19 @@ def generate(spec: dict[str, Any], pass_id: str) -> str:
                 # wrong shape shipped. That is the same failure mode `GeometryNotImplementedError`
                 # exists to prevent one step earlier.
                 #
-                # So the branch is gated on ATTACHMENT_PRIMITIVES. Every other primitive keeps the
-                # geometry it declared and uses the attachment as what it is: a contract the
-                # anchor gate reads.
+                # So the branch is gated on `derives_from_endpoints`. Every other part keeps the
+                # geometry it declared, is placed by its own transform, and uses the attachment as
+                # what it is: a contract the anchor gate reads.
                 (
                     f"  const {endpoint_var} = makeAttachmentEndpoint({attachment_var});"
-                    # `not is_implicit` as well as the primitive test. An implicit component's
+                    # Never true for an implicit component, whatever its primitive. Its
                     # geometry comes from the SDF and its placement from its own transform, but it
                     # still has to declare SOME `primitive` -- the shipped fixture uses "capsule" --
                     # and that lands it in ATTACHMENT_PRIMITIVES. Taking the endpoint branch then
                     # moved the node to `attachment.localStart`: a head authored at y 0.705 was
                     # emitted at y -0.195, inside the body, and the model rendered with no head at
                     # all.
-                    if primitive in ATTACHMENT_PRIMITIVES and not is_implicit
+                    if derives_from_endpoints
                     # `makeAttachmentEndpoint(null)` rather than a bare `null`, so the
                     # binding keeps its `AttachmentEndpoint | null` type. A literal null narrows to
                     # `never` and every later `endpoint.start` stops compiling.
@@ -3654,7 +3739,11 @@ def generate(spec: dict[str, Any], pass_id: str) -> str:
                 "  }",
                 f"  {node_var}.userData.sculptComponent = {json.dumps(component, ensure_ascii=False)};",
                 f"  {node_var}.userData.actionProfile = {json.dumps(action_profile, ensure_ascii=False)};",
-                f"  (nodes[{json.dumps(str(parent))}] ?? root).add({node_var});",
+                *(
+                    hinge_lines(component, name, str(parent), node_var, index)
+                    if component.get("hinge") is not None
+                    else [f"  (nodes[{json.dumps(str(parent))}] ?? root).add({node_var});"]
+                ),
                 f"  nodes[{json.dumps(component_id)}] = {node_var};",
                 *geometry_lines,
                 # Attachment geometry (the endpoint branch above) already derives its exact
@@ -3765,21 +3854,7 @@ def generate(spec: dict[str, Any], pass_id: str) -> str:
     # as a count + placement + instanceScale rather than N hand-authored components.
     # They are emitted here, parented to the referenced node, and pass-gated by the
     # same macro/meso/micro levels as componentTree so blockout stays clay-macro.
-    allowed_levels = PASS_LEVELS.get(pass_id, {"macro"})
     known_ids = {str(c.get("id")) for c in all_components if isinstance(c, dict)}
-    # Ids that already exist as built geometry: components in their own right, plus the SDF
-    # primitives that make up an implicit component. A repetition system naming these is describing
-    # parts that have already been authored, not asking for new ones.
-    realised_ids = set(known_ids)
-    for component in all_components:
-        if not isinstance(component, dict):
-            continue
-        descriptor = component.get("geometryDescriptor")
-        sdf = descriptor.get("sdf") if isinstance(descriptor, dict) else None
-        for primitive in (sdf or {}).get("primitives", []) or []:
-            if isinstance(primitive, dict) and primitive.get("id"):
-                realised_ids.add(str(primitive["id"]))
-
     for rep_index, system in enumerate(spec.get("repetitionSystems", [])):
         if not isinstance(system, dict):
             continue
@@ -3801,27 +3876,23 @@ def generate(spec: dict[str, Any], pass_id: str) -> str:
         #
         # Skipping requires ALL members to be realised, so a genuine instancing system — whose
         # members are deliberately not authored one by one — still emits.
-        element_ids = [str(e) for e in (system.get("elementComponentIds") or []) if e]
-        if element_ids and all(e in realised_ids for e in element_ids):
+        if _repetition_already_built(system, realised_ids):
+            element_ids = [str(e) for e in system["elementComponentIds"] if e]
             lines.append(
                 f"  // repetition system {json.dumps(str(system.get('id') or f'rep_{rep_index}'))} "
                 f"describes {len(element_ids)} parts that are already built individually; "
                 "not instanced."
             )
             continue
-        level = str(system.get("level") or "meso")
-        if level not in allowed_levels:
+        primitive = _instanced_repetition_primitive(system, allowed_levels, realised_ids)
+        if primitive is None:
             continue
+        level = str(system.get("level") or "meso")
         parent_id = str(system.get("parent") or "root")
         if parent_id not in known_ids and parent_id != "root":
             parent_id = "root"
         placement = system.get("placement", {}) if isinstance(system.get("placement"), dict) else {}
-        count = int(system.get("count") or 0)
-        if count <= 0:
-            continue
-        primitive = str(system.get("primitive") or "box")
-        if primitive not in VALID_PRIMITIVES:
-            primitive = "box"
+        count = int(system["count"])
         rep_material = str(system.get("material") or next(iter(materials.keys()), "base"))
         scale = system.get("instanceScale", [0.1, 0.1, 0.1])
         axis = placement.get("axis", [0, 0, 1])
@@ -3906,10 +3977,12 @@ def generate(spec: dict[str, Any], pass_id: str) -> str:
     lines.extend(
         [
             "",
-            "  root.userData.sculptRuntime = { nodes, meshes, sockets, colliders, destructionGroups } satisfies ProceduralModelRuntime;",
+            "  root.userData.sculptRuntime = { nodes, meshes, sockets, colliders, destructionGroups"
+            f"{', hinges' if has_hinges else ''} }} satisfies ProceduralModelRuntime;",
             f"  root.userData.lookDevTargets = {json_literal(look_dev_targets)};",
             "  root.userData.actionReadiness = {",
-            "    note: 'Use root.userData.sculptRuntime.nodes for transforms, sockets for attachments, colliders for physics proxies, and destructionGroups for breakable sets.',",
+            "    note: 'Use root.userData.sculptRuntime.nodes for transforms, sockets for attachments, colliders for physics proxies, and destructionGroups for breakable sets."
+            f"{' Fold a hinged part with hinges[id].rotation.y, in radians.' if has_hinges else ''}',",
             "  };",
             "  return root;",
             "}",
