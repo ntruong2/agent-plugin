@@ -72,6 +72,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   pose. Specs without a hinge generate the same source as before. Validation refuses a hinge
   without a usable axis, and one that would have to move a skinned mesh.
   Contract: `grimoire/readiness/joint_attachment.md`.
+- Zoomed feature crops of reference and render now line up. `make_comparison_sheet.py --feature
+  ID=X,Y,WIDTH,HEIGHT` cuts that box out of the reference and the same place out of the render, with the
+  scale and centre crop the sheet itself uses, and writes `<out>.<ID>.png` (#165). Sheets are unchanged.
 
 ### Changed
 
@@ -80,9 +83,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   and to a relief-free patch of the reference, and relief the map cannot show needs displacement or
   geometry. `grimoire/feedback/shading_realism.md` explains the steps. No gate or threshold changed, and
   existing specs keep their acceptance text.
+- `generate_threejs_factory.py --force` no longer destroys a factory that was edited by hand. The
+  edited file stays beside the new one as `<out>.<n>.bak` and stderr names it (#165). A written factory
+  now ends with one comment line that holds a digest of its text; that is how an edit is recognised. A
+  factory from an earlier version has no such line, so it is kept once. Stdout and exit codes are unchanged.
 
 ### Fixed
 
+- `blockout` can be credited by following the documentation. `SKILL.md`, `grimoire/scripts.md` and the
+  checklist rows that `forge/next.py` prints now name `--map-stripped-render`, which `diagnose_render.py` and
+  `append_review.py` already required, and `grimoire/feedback/render_capture.md` says how to capture it. The
+  refusals say what to capture and which flag to add. `append_review.py` now reads completed passes with the
+  same rule as `orchestrate_passes.py`, so a run whose `blockout` was reviewed before the flag existed goes on
+  instead of being told two different current passes. A new `blockout` review still needs the flag, and
+  `--require-screenshot-files` now checks that file too (#33).
 - An attached `curve-sweep` or `tube` that authors its own path (`geometryDescriptor.curveSweep.spine`
   or `geometryDescriptor.tubePath.points`) is now built along it. Before, the attachment that strict
   quality requires on such a part replaced the curve with a straight cylinder between its endpoints
@@ -94,11 +108,33 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `geometryDescriptor.subdivide` on such a part is now a validation error, as it already was on an
   unattached curve; before, it subdivided the cylinder. Remove `subdivide` there. Parts without an
   authored path are unchanged.
+- Make the built-in character path work as it is written (#74, #116, #126, #163). For
+  `--profile procedural-character` the checklist printed an authoring command that needs
+  `spec-augmentation.json`. No step writes that file for the built-in character, so the command
+  stopped with exit 2. It now prints `--character`, also for a run saved before this fix. Plugin
+  domains and the `state.json` a new run starts with are unchanged.
+- Read `anatomy.pose.jointAngles` as degrees, the unit `grimoire/character/reconstruction.md` asks for.
+  They were used as radians, so a shoulder recorded as 15 degrees turned 139 degrees. Existing specs
+  keep their rotations. An assessment that held radians needs converting before a new spec is authored
+  from it, and the tool says so when the angles look like radians.
+- Define `torso` in the character contract as shoulder line to hip line, which is what the template
+  builds. Say on starting from the template that it is a neutral two-legged adult and not a reading of
+  the image, and in the README that one photo is not one pass.
+- Tell the agent to turn OrbitControls back on after capture and to hand over a served page. The capture
+  rules turned them off and nothing turned them on again, so a page could stay a still picture.
 - `sculptPipeline.completedPasses` can no longer pass for review evidence (#119). It is a cache of
   `reviewHistory`: when it lists a pass the ledger does not credit, `--strict-quality` now fails and
   the generator refuses to write; plain validation still passes with a warning. The `STATUS` line of
   the pipeline scripts is computed from the ledger instead of repeating the stored values.
   `orchestrate_passes.py sync` removes false claims even when it exits 1 for a ledger disagreement.
+- Make the built-in character hold together (#74, #116, #126, #163). The mouth and the outer half of
+  the brows hung in front of the face, the nose stuck out by 13% of head height, the legs started
+  below the pelvis, the shoulders were bare skin outside the shirt, and the chest was as deep as it
+  was wide. Every part now runs into the next one, for child, adult and three-heads proportions and
+  with accessories, and a raised arm no longer twists at the shoulder. The figure is about 0.3 head
+  units shorter, which matches its measured ratios. Existing specs keep their parts. `chest` and
+  `abdomen` are now `lathe` parts and the clavicles `tapered-sweep`, with the same ids, parents,
+  bones and attachments. The figure is still a neutral mannequin and not a likeness.
 - Keep files named after an id inside the output directory (#103). A `build_detail_inventory.py`
   `--components` name such as `../../x` or `/tmp/x` wrote its crop elsewhere on any system; a material
   `regionId` with backslashes could do so on Windows only. Unsafe characters (path separators, `:`,
@@ -106,6 +142,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   instead of failing; both get a short hash of the original id. JSON keeps the original id. Ordinary
   names, including spaces and non-ASCII text, keep the same files. A zone name containing `/` now makes
   one file instead of a subdirectory.
+- `analyze_texture.py` no longer gives cloth, leather, wood, skin, hair, fur, stone or ceramic a metal,
+  coating or plastic finish (#137). It has no class for them, so it exits 2 and leaves the spec
+  untouched. The family comes from the new `--family` flag, the material's `materialFamily`, or an
+  unambiguous textile or leather word in its id or name. When a recipe is applied, each authored
+  scalar it replaces is printed and kept in `finishAnalysis.replaced`, one set by hand between two
+  runs included. A material with no declared family, or with a declared word the command does not
+  know, is still patched, with a warning. Region analysis reports no finish class for the refused
+  families.
 
 ### Earlier changes
 

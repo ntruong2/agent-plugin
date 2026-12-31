@@ -50,7 +50,7 @@
       "source": {
         "source": "github",
         "repo": "gamedev-skills/awesome-gamedev-agent-skills",
-        "sha": "cee2f348184fea7f908ff898177fc9294eca00ae"
+        "sha": "1963ef1e45628f2e7ade9acf23ef5f2cb09c0c74"
       },
       "strict": false,
       "skills": [
@@ -181,7 +181,7 @@
       "name": "img2threejs",
       "displayName": "img2threejs",
       "source": "./plugins/img2threejs",
-      "version": "0.1.9",
+      "version": "0.1.10",
       "description": "img2threejs skill: reference image to procedural Three.js model (img2threejs/img2threejs, Apache-2.0), copied into this repo and synced daily"
     },
     {
@@ -209,7 +209,7 @@
         "source": "git-subdir",
         "url": "https://github.com/heygen-com/hyperframes.git",
         "path": "skills",
-        "sha": "644b28613b500d14016f12e9b9ff8efabeebdd96"
+        "sha": "4dd2af4ff563dc07decdb00600a71f67bc340331"
       },
       "skills": [
         "./hyperframes",
