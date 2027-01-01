@@ -15,6 +15,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "_shared"))
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "stage3_build"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from chirality import CHARACTER_LEFT_SIGN, check_pair, find_pairs  # noqa: E402
+from console import use_utf8_output
 from feature_acceptance_policy import feature_gate_failures, feature_review_policy
 from hair_profile import REJECTED_HAIR_PRIMITIVES, validate_hair_profile
 from material_physics import check_material_physics, check_open_boundary_sides
@@ -1072,6 +1073,45 @@ def validate_dimensions(component_id: str, dimensions: Any, errors: list[str]) -
         validate_unit_interval(confidence, f"component {component_id!r} dimensions.confidence", errors)
 
 
+SECTION_WIDTH_FIELDS = {"along", "across", "confidence", "evidenceRefs", "meshes", "stations"}
+
+
+def validate_section_widths(component_id: str, value: Any, errors: list[str]) -> None:
+    """Shape of the optional width-by-station declaration that section_width_gate.py measures."""
+    if value is None:
+        return
+    label = f"component {component_id!r} sectionWidths"
+    if not isinstance(value, dict):
+        errors.append(f"{label} must be an object")
+        return
+    # Refused, not ignored: a misspelt `meshes` would measure one mesh and pass.
+    unknown = sorted(str(key) for key in set(value) - SECTION_WIDTH_FIELDS)
+    if unknown:
+        errors.append(f"{label} has unknown field(s) {', '.join(unknown)}; use {', '.join(sorted(SECTION_WIDTH_FIELDS))}")
+    along, across = value.get("along"), value.get("across")
+    if along not in ("x", "y", "z") or across not in ("x", "y", "z") or along == across:
+        errors.append(f"{label}.along and .across must be two different axes out of x, y and z")
+    # Required, not optional like dimensions.confidence: these numbers are usually inferred.
+    validate_unit_interval(value.get("confidence"), f"{label}.confidence", errors)
+    validate_string_array(value.get("evidenceRefs"), f"{label}.evidenceRefs", errors)
+    meshes = value.get("meshes")
+    if meshes is not None and (
+        not isinstance(meshes, list) or not meshes or not all(isinstance(name, str) and name.strip() for name in meshes)
+    ):
+        errors.append(f"{label}.meshes must be a non-empty array of mesh names")
+    stations = value.get("stations")
+    if not isinstance(stations, list) or len(stations) < 3 or not all(
+        isinstance(station, dict) and set(station) == {"at", "width"}
+        and is_number(station["at"]) and 0 < station["at"] < 1
+        and is_number(station["width"]) and 0 < station["width"] <= 1e6
+        for station in stations
+    ):
+        errors.append(f"{label}.stations needs at least 3 entries with only at, between 0 and 1 (exclusive), "
+                      "and width, above 0 and at most 1e6")
+    elif any(later["at"] <= earlier["at"] for earlier, later in zip(stations, stations[1:])):
+        errors.append(f"{label}.stations must be in increasing order of at")
+
+
 def validate_geometry_descriptor(component_id: str, descriptor: Any, errors: list[str]) -> None:
     if descriptor is None:
         return
@@ -1143,8 +1183,105 @@ AUTHORED_PATH_FIELDS = {"curve-sweep": ("curveSweep", "spine"), "tube": ("tubePa
 DEGENERATE_EXTENT = 1e-6
 
 
+# Primitives drawn by a block of their descriptor, whose numbers may already be finished spec units.
+_DRAWN_PRIMITIVES = {"extrude", "ground-blade", "lathe", "tube", "curve-sweep", "tapered-sweep"}
+TORUS_RING_RADIUS = 0.45
+CAPSULE_RADIUS, CAPSULE_MIDDLE = 0.35, 0.7
+
+
+def _descriptor_and_primitive(component: dict[str, Any]) -> tuple[dict[str, Any], str]:
+    """The descriptor, and the primitive that is emitted: for a cluster that is its base geometry."""
+    descriptor = component.get("geometryDescriptor")
+    descriptor = descriptor if isinstance(descriptor, dict) else {}
+    return descriptor, resolve_instanced_cluster_base(str(component.get("primitive")), descriptor, VALID_PRIMITIVES)
+
+
+def _has_own_surface(component: dict[str, Any], descriptor: dict[str, Any]) -> bool:
+    """Whether an SDF or a visual hull is built in place of the primitive, in the units it was written in."""
+    return isinstance(descriptor.get("visualHull"), dict) or (
+        component.get("topologyClass") == "implicit" and isinstance(descriptor.get("sdf"), dict))
+
+
+def torus_tube_radius(descriptor: dict[str, Any]) -> float:
+    """Tube radius of the unit torus. A ratio is a fraction of the ring, so a part can be a slim tyre or a
+    fat donut without changing its scale."""
+    ratio = descriptor.get("torusTubeRatio")
+    return round(TORUS_RING_RADIUS * float(ratio) if isinstance(ratio, (int, float)) and ratio > 0 else 0.08, 4)
+
+
+_SIZE_KEYS = ("width", "height", "depth", "radius", "length")
+
+
+def _unit_extents(component: dict[str, Any]) -> tuple[float, float, float]:
+    """Width, height and depth of a sized primitive before it is scaled. Two of them are not 1 x 1 x 1."""
+    descriptor, primitive = _descriptor_and_primitive(component)
+    if _has_own_surface(component, descriptor):
+        return (1.0, 1.0, 1.0)
+    if primitive == "torus":
+        tube = torus_tube_radius(descriptor)
+        return (2 * (TORUS_RING_RADIUS + tube), 2 * (TORUS_RING_RADIUS + tube), 2 * tube)
+    if primitive == "capsule":
+        return (2 * CAPSULE_RADIUS, CAPSULE_MIDDLE + 2 * CAPSULE_RADIUS, 2 * CAPSULE_RADIUS)
+    return (1.0, 1.0, 1.0)
+
+
+def _unit_scale_is_unauthored(component: dict[str, Any], scale: Any) -> bool:
+    """Whether `scale` is the [1, 1, 1] every scaffold writes, on a part whose size stands in `dimensions`.
+
+    The key used to win by being there, so authored dimensions were dropped and every part came out one
+    unit wide, behind a passing `--strict-quality` (#108). For a shape drawn in finished units, [1, 1, 1]
+    is what the grimoire asks for and means "do not resize", so it stays.
+    """
+    if not (isinstance(scale, list) and len(scale) == 3 and all(is_number(v) and v == 1 for v in scale)):
+        return False
+    descriptor, primitive = _descriptor_and_primitive(component)
+    if primitive in _DRAWN_PRIMITIVES or _has_own_surface(component, descriptor):
+        return False
+    dimensions = component.get("dimensions")
+    keys = _SIZE_KEYS
+    if primitive == "plane-card":
+        keys = tuple(key for key in keys if key != "depth")  # A card has no thickness; 0 is what one writes.
+    sizes = [dimensions[key] for key in keys if key in dimensions] if isinstance(dimensions, dict) else []
+    # An unfilled 0 would flatten the part, which is worse than leaving it at one unit.
+    return bool(sizes) and all(is_number(v) and math.isfinite(v) and v > 0 for v in sizes)
+
+
+def size_from_dimensions(
+    component: dict[str, Any], transform: dict[str, Any],
+) -> tuple[float, float, float] | None:
+    """Width, height and depth of a part sized by its `dimensions`; None when `transform.scale` sizes it."""
+    dimensions = component.get("dimensions")
+    if "scale" in transform and not _unit_scale_is_unauthored(component, transform["scale"]):
+        return None
+    if not isinstance(dimensions, dict):
+        return None
+    # No size at all, or the 1, 1, 1 every scaffold writes: nobody gave this part a size yet.
+    if "radius" not in dimensions and all(
+        is_number(dimensions.get(key, 1)) and dimensions.get(key, 1) == 1 for key in _SIZE_KEYS
+    ):
+        return None
+    descriptor, primitive = _descriptor_and_primitive(component)
+    if _has_own_surface(component, descriptor):
+        primitive = ""  # The primitive is only a label there, so its rules below do not apply.
+    radius = dimensions.get("radius")
+    fallback = radius * 2 if isinstance(radius, (int, float)) else 1
+    width = dimensions.get("width", fallback)
+    # A ball or a ring given by its radius alone is as high as it is wide; a cylinder says no height.
+    round_height = fallback if primitive in ("sphere", "ellipsoid", "torus") else 1
+    height = dimensions.get("height", dimensions.get("length", round_height))
+    depth = dimensions.get("depth", fallback)
+    if primitive == "plane-card" and depth == 0:
+        depth = 1  # A factor of 0 would destroy the normals of a plane that is flat already.
+    if primitive == "torus" and "depth" not in dimensions and isinstance(width, (int, float)):
+        ring, _, tube = _unit_extents(component)
+        depth = width * tube / ring  # Through the hole, where nobody gave it, the ring keeps its proportion.
+    if all(isinstance(item, (int, float)) for item in (width, height, depth)):
+        return (float(width), float(height), float(depth))
+    return None
+
+
 def scale_triple(component: dict[str, Any], transform: dict[str, Any]) -> tuple[float, float, float]:
-    """The numeric factors `scale_vector` renders, for callers that must do arithmetic with them.
+    """The factors a part's unit geometry is baked with.
 
     This exists because `geometry.scale(...)` bakes the factors into the VERTEX DATA and leaves the
     pivot at scale 1. Anything that describes a component's surface analytically -- a ring stack to
@@ -1152,22 +1289,13 @@ def scale_triple(component: dict[str, Any], transform: dict[str, Any]) -> tuple[
     scene graph carries them. Reading the surface from the unit form instead put the skull's radius
     at 0.5 where the geometry actually sits at 0.2.
     """
-    if "scale" in transform:
-        values = transform.get("scale")
-        if isinstance(values, list) and len(values) == 3 and all(
-            isinstance(item, (int, float)) for item in values
-        ):
-            return (float(values[0]), float(values[1]), float(values[2]))
-        return (1.0, 1.0, 1.0)
-    dimensions = component.get("dimensions")
-    if isinstance(dimensions, dict):
-        radius = dimensions.get("radius")
-        fallback = radius * 2 if isinstance(radius, (int, float)) else 1
-        width = dimensions.get("width", fallback)
-        height = dimensions.get("height", dimensions.get("length", 1))
-        depth = dimensions.get("depth", fallback)
-        if all(isinstance(item, (int, float)) for item in (width, height, depth)):
-            return (float(width), float(height), float(depth))
+    size = size_from_dimensions(component, transform)
+    if size is not None:
+        extents = _unit_extents(component)
+        return size if extents == (1.0, 1.0, 1.0) else tuple(round(a / b, 6) for a, b in zip(size, extents))
+    values = transform.get("scale")
+    if isinstance(values, list) and len(values) == 3 and all(isinstance(item, (int, float)) for item in values):
+        return (float(values[0]), float(values[1]), float(values[2]))
     return (1.0, 1.0, 1.0)
 
 
@@ -1884,6 +2012,7 @@ def validate_components(
                 for field in ("macroRoughness", "microRoughness", "bumpAmplitude"):
                     if field in surface and not is_number(surface[field]):
                         errors.append(f"component {component_id!r} surfaceDetail.{field} must be numeric")
+        validate_section_widths(component_id, component.get("sectionWidths"), errors)
         evidence_refs = component.get("evidenceRefs")
         if evidence_refs is not None:
             validate_string_array(evidence_refs, f"component {component_id!r} evidenceRefs", errors)
@@ -2913,10 +3042,10 @@ def _mirror_partner(bone_id: str) -> str | None:
 def validate_rig_admission(
     spec: dict[str, Any], errors: list[str], warnings: list[str]
 ) -> None:
-    """The five Half-A checks. Runs only when a `rig` is present, so the pivot track is a no-op.
+    """The Half-A checks. Runs only when a `rig` is present, so the pivot track is a no-op.
 
     SYMMETRY_PARITY **snaps** rather than rejects, per §5.2's "On fail" column — an asymmetric
-    pair is a fixable authoring slip, not a broken skeleton. The other four reject.
+    pair is a fixable authoring slip, not a broken skeleton. The others reject.
     """
     rig = spec.get("rig")
     if not isinstance(rig, dict):
@@ -2953,6 +3082,12 @@ def validate_rig_admission(
             errors.append(
                 f"NAME_UNIQUENESS: bone {bone['id']!r} has unresolved parent {parent!r}"
             )
+        if bone.get("skin") not in (None, "whole", "from-parent"):
+            errors.append(f"SKIN_RULE: bone {bone['id']!r} has skin {bone['skin']!r}; it must be 'whole' or 'from-parent', "
+                          "or be left out to weight the mesh by distance")
+        elif bone.get("skin") == "from-parent" and length(bone) == 0:
+            errors.append(f"SKIN_RULE: bone {bone['id']!r} has skin 'from-parent' but no length; give it a tipPos away "
+                          "from its jointPos, or use 'whole'")
 
     # ---- POOL_FLOOR ----
     if len(bones) < POOL_FLOOR_MIN_BONES:
@@ -3131,4 +3266,5 @@ def main(argv: list[str]) -> int:
 
 
 if __name__ == "__main__":
+    use_utf8_output()
     raise SystemExit(main(sys.argv[1:]))

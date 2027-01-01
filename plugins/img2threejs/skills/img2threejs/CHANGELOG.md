@@ -65,6 +65,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Let a component declare its width at stations along its length (`sectionWidths`), and check the
+  exported meshes against it with `forge/stage4_review/section_width_gate.py`. A car body with one
+  constant width from axle to axle passed the existing checks, because a side or three-quarter view
+  hardly shows the plan view (#38). Without a declaration the gate checks nothing.
+  `make_comparison_sheet.py --top-render` adds a top-down panel. New generic specs name both in the
+  `form-refinement` acceptance text. The field is optional, existing specs keep their verdicts, and
+  this is not a vehicle adapter.
 - A component can declare `hinge: {axisStart, axisEnd, restAngleDeg}`, an axis line in its parent's
   frame, so lids, doors, covers and carton panels turn about an edge instead of their own centre
   (#118). The factory exposes the fold as `sculptRuntime.hinges[id].rotation.y`, in radians;
@@ -97,6 +104,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   same rule as `orchestrate_passes.py`, so a run whose `blockout` was reviewed before the flag existed goes on
   instead of being told two different current passes. A new `blockout` review still needs the flag, and
   `--require-screenshot-files` now checks that file too (#33).
+- Build parts at the size in `dimensions` (#108). `new_sculpt_spec.py` writes `transform.scale: [1, 1, 1]`
+  into every component, and that key won over `dimensions` by being there: every box, sphere or cylinder
+  came out one unit wide, and `--strict-quality` passed. `[1, 1, 1]` now gives way to usable
+  `dimensions` on those primitives. A torus and a capsule, whose unit shapes are not 1 x 1 x 1, now measure
+  what `dimensions` say. A ball given by `radius` alone stays round, a card may have `depth: 0`, and skin
+  weights and the surface that hair stands proud of follow the size that is built. Shapes drawn in
+  finished units (profiles, lathe, sweeps, paths, SDF, visual hull) and any other scale stay as they were.
+  **Your model can change when you generate its factory again.** Factories you have already generated stay
+  as they are. These change: a plain part with `[1, 1, 1]` and other `dimensions`, which is how every new
+  spec starts; without a `scale`, a torus, a capsule, a ball given by `radius`, a card with `depth: 0` and
+  how far a bone reaches; hair on a capsule. Compare after regenerating: positions, attachments and painted regions may
+  have been tuned to the old parts. Set the size you want in `dimensions`; 1, 1, 1 keeps the unit shape
+  (a torus is then 1.06 x 1.06 x 0.16, a capsule 0.7 x 1.4 x 0.7). `units` is a label and is not
+  converted, so 520 with `"mm"` is 520 scene units.
 - An attached `curve-sweep` or `tube` that authors its own path (`geometryDescriptor.curveSweep.spine`
   or `geometryDescriptor.tubePath.points`) is now built along it. Before, the attachment that strict
   quality requires on such a part replaced the curve with a straight cylinder between its endpoints
@@ -108,6 +129,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `geometryDescriptor.subdivide` on such a part is now a validation error, as it already was on an
   unattached curve; before, it subdivided the cylinder. Remove `subdivide` there. Parts without an
   authored path are unchanged.
+- Print on a console or pipe that is not UTF-8 (#107, #139). On a default Windows pipe the mandatory spec
+  search ended with `UnicodeEncodeError` on its own Vietnamese and Chinese snippets, other scripts could
+  not even print `--help`, and most of the pipeline stopped when a name or the folder was not Latin, such
+  as a Windows user name with accents. Every script under `forge/` that prints, and the
+  Playwright capture, now sends UTF-8, also when
+  `PYTHONIOENCODING` or the console asks for something else, and reads and writes its JSON as UTF-8.
 - Make the built-in character path work as it is written (#74, #116, #126, #163). For
   `--profile procedural-character` the checklist printed an authoring command that needs
   `spec-augmentation.json`. No step writes that file for the built-in character, so the command
@@ -117,6 +144,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   They were used as radians, so a shoulder recorded as 15 degrees turned 139 degrees. Existing specs
   keep their rotations. An assessment that held radians needs converting before a new spec is authored
   from it, and the tool says so when the angles look like radians.
+- Turn the head of the built-in character in one piece (#74, #116, #126, #163). Skin weights came from
+  distance alone, so the lower half of the head followed the chest: a `neck` angle in the assessment
+  stretched the head by up to a quarter of its size and left the mouth in the air. A bent wrist did the
+  same to the palm and fingers. New character specs carry `rig.bones[].skin`; a spec without it, and the
+  rest pose, stay as they were.
+- Take the face along when a bone of a character turns at runtime. Parts without a bone of their own
+  (eyes, nose, ears, sockets, colliders, repeated parts) hung on pivots that stood still, so turning
+  `userData.rig.bones.head` left the face behind. The pivots now hang on their bones. Nothing moves at
+  rest or in the authored pose of a template character. Turn the bone alone: `nodes[id]` of a part with
+  a bone is now placed relative to that bone. Generate the factory again to get it.
 - Define `torso` in the character contract as shoulder line to hip line, which is what the template
   builds. Say on starting from the template that it is a neutral two-legged adult and not a reading of
   the image, and in the README that one photo is not one pass.
@@ -135,6 +172,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   units shorter, which matches its measured ratios. Existing specs keep their parts. `chest` and
   `abdomen` are now `lathe` parts and the clavicles `tapered-sweep`, with the same ids, parents,
   bones and attachments. The figure is still a neutral mannequin and not a likeness.
+- Use the measured head of a character (#74, #116, #126, #163). The contract asks for `styleHeads` and
+  `faceLandmarks`, and the built-in character ignored both without a word: a figure measured at 7.5
+  heads came out at 6.4, with the eyes, nose and mouth always in the same place. The head is now sized
+  to give the measured head count, and `eyeLine`, `noseBase`, `mouthLine` and `eyeSpacing` place the
+  face. The tool names a value that cannot be right, a head count that does not fit `torso` and `legs`,
+  and every filled field it does not read (`headUnit`, `hairline`, ears). An assessment without these
+  fields gives the same spec as before, and existing specs are unchanged. It is still not a likeness.
+  `extract_landmarks.py` no longer writes a guess of 6 heads: `styleHeads` stays null until
+  `--style-heads` or the author gives it.
+- `humanoid_proportions.py` writes `shoulderWidth` and `hipWidth` in head units, as the character
+  contract and the template read them (2.0 and 1.5 at 8 heads). They were fractions of height, so
+  a character authored from that canon had a chest a sixth of a head wide.
 - Keep files named after an id inside the output directory (#103). A `build_detail_inventory.py`
   `--components` name such as `../../x` or `/tmp/x` wrote its crop elsewhere on any system; a material
   `regionId` with backslashes could do so on Windows only. Unsafe characters (path separators, `:`,
@@ -142,6 +191,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   instead of failing; both get a short hash of the original id. JSON keeps the original id. Ordinary
   names, including spaces and non-ASCII text, keep the same files. A zone name containing `/` now makes
   one file instead of a subdirectory.
+- Stop the pHash and the Divine Eye luma grids from inventing black cells for small images (#171).
+  An axis shorter than the grid now spreads each pixel over the cells it covers, weighted by overlap;
+  a longer axis is still averaged. Hashes of images with both sides at least 32 px are bit-identical,
+  so stored reference hashes stay valid; every admitted reference is at least 64 px. Divine Eye
+  scores change, in either direction, only when the reference or the render has a side under 96 px
+  (64 px for SSIM, tonal, blowout and flat signals, 32 px for pHash). Without the
+  black cells faults in small renders passed more often, so a pair with a side under 96 px can no longer
+  pass there. A right one comes back as `low-confidence` at best, with the reason in
+  `resolutionWarning`, and `fit_against_divine_eye()` stops with that reason. Capture renders at 96 px
+  or more. With a reference of 64 to 95 px no render can pass: compare by eye or use a larger image.
 - `analyze_texture.py` no longer gives cloth, leather, wood, skin, hair, fur, stone or ceramic a metal,
   coating or plastic finish (#137). It has no class for them, so it exits 2 and leaves the spec
   untouched. The family comes from the new `--family` flag, the material's `materialFamily`, or an
